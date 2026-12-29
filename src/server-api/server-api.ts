@@ -4,10 +4,24 @@ let _baseURL = '';
 const _resolveURL = (url: string): string => (/^https?:\/\//.test(url) ? url : `${_baseURL}${url}`);
 
 export type ApiSuccessResponse<T = any> = { status: number; response: T | null };
-export type ApiErrorResponse = { status: number; response: null };
+export type ApiErrorResponse<T = any> = { status: number; response: T | null };
 
 type SuccessHandler<T> = (result: ApiSuccessResponse<T>) => void;
 type ErrorHandler = (result: ApiErrorResponse) => void;
+
+const _parseBody = <T>(body: string): T | null => {
+    if (!body) {
+        return null;
+    }
+
+    try {
+        return JSON.parse(body) as T;
+    } catch (e) {
+        console.error('Invalid JSON response:', (e as Error).message);
+
+        return null;
+    }
+};
 
 const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): XMLHttpRequest => {
     const XHR = new XMLHttpRequest();
@@ -22,22 +36,9 @@ const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandle
         const { status, response } = XHR;
 
         if (status >= 200 && status < 300) {
-            successHandler({
-                status,
-                response: response
-                    ? (() => {
-                          try {
-                              return JSON.parse(response) as T;
-                          } catch (e) {
-                              console.error('Invalid JSON response:', (e as Error).message);
-
-                              return null;
-                          }
-                      })()
-                    : null
-            });
+            successHandler({ status, response: _parseBody<T>(response) });
         } else {
-            errorHandler({ status, response: null });
+            errorHandler({ status, response: _parseBody(response) });
         }
     };
 
@@ -110,7 +111,7 @@ const _serverDeleteAPI =
 const _serverFileAPI =
     (url: string, files: File | File[], data: Record<string, any> = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
-        if (!files) {
+        if (!files || (Array.isArray(files) && files.length === 0)) {
             errorHandler(
                 Object.assign(new Error('ServerAPI.file() requires a file or an array of files.'), {
                     status: 0,

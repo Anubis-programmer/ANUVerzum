@@ -1528,7 +1528,7 @@ const _setXHR = <T>(
 Three event handlers are registered on every XHR:
 - `onerror` → `errorHandler({ status: 0, response: null })` — network-level failure.
 - `ontimeout` → same as `onerror` — request timed out.
-- `onload` → any `XHR.status` in `200–299` is a success: attempts `JSON.parse(response)` with a fallback to `null` on invalid JSON. Every other status calls `errorHandler` with that status code. There is no list of known codes, so a non-standard status (e.g. `419`) still settles the promise.
+- `onload` → any `XHR.status` in `200–299` is a success and every other status calls `errorHandler` with that status code. Both paths pass the body through the shared `_parseBody` helper: `JSON.parse(response)`, with `null` for an empty body or invalid JSON (the latter is logged with `console.error`). The error body is typed through `ApiErrorResponse<T>`. There is no list of known codes, so a non-standard status (e.g. `419`) still settles the promise.
 
 A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout, or a `file()` call without a file, which sends no request), as opposed to a real HTTP error code.
 
@@ -1567,7 +1567,7 @@ Identical to `get` in implementation, uses HTTP `DELETE`.
 ```typescript
 file<T>(url: string, files: File | File[], data?: Record<string, any>): Promise<ApiSuccessResponse<T>>
 ```
-Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically. If `files` is missing, no request is sent and the promise rejects with an `Error` that also carries `status: 0` and `response: null`, so handlers that destructure `{ status }` keep working.
+Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically. If `files` is missing or an empty array, no request is sent and the promise rejects with an `Error` that also carries `status: 0` and `response: null`, so handlers that destructure `{ status }` keep working.
 
 <br>
 <hr>

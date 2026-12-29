@@ -1,4 +1,5 @@
 import Anu from '../../index';
+import type { ApiErrorResponse } from '../../index';
 
 const PENDING = Symbol('pending');
 
@@ -69,9 +70,48 @@ describe('ServerAPI promises always settle', () => {
 
     test.each([0, 199, 300, 304, 404, 419, 430, 500, 509, 520, 599])('status %i rejects with that status', async status => {
         const promise = Anu.ServerAPI.get('/x');
-        requests[0].respond(status, 'ignored');
+        requests[0].respond(status);
 
         expect(await outcomeOf(promise)).toEqual({ rejected: { status, response: null } });
+    });
+
+    describe('error response body', () => {
+        type FormError = { error: { fields: Record<string, string> } };
+
+        let consoleSpy: jest.SpyInstance;
+
+        beforeEach(() => {
+            consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+        });
+
+        afterEach(() => consoleSpy.mockRestore());
+
+        test('is parsed and passed to the rejection', async () => {
+            const promise = Anu.ServerAPI.post('/x', { a: 1 });
+            requests[0].respond(422, '{"error":{"fields":{"name":"required"}}}');
+
+            const failure: ApiErrorResponse<FormError> = await promise.then(
+                () => Promise.reject(new Error('expected a rejection')),
+                reason => reason
+            );
+
+            expect(failure.status).toBe(422);
+            expect(failure.response?.error.fields.name).toBe('required');
+        });
+
+        test.each(['', '<html><body>Bad Gateway</body></html>'])('%p rejects with a null response', async body => {
+            const promise = Anu.ServerAPI.get('/x');
+
+            expect(() => requests[0].respond(502, body)).not.toThrow();
+            expect(await outcomeOf(promise)).toEqual({ rejected: { status: 502, response: null } });
+        });
+
+        test.each(['onerror', 'ontimeout'] as const)('%s rejects with status 0 and a null response', async handler => {
+            const promise = Anu.ServerAPI.get('/x');
+            requests[0][handler]!();
+
+            expect(await outcomeOf(promise)).toEqual({ rejected: { status: 0, response: null } });
+        });
     });
 
     describe.each(['post', 'put'] as const)('%s', method => {
@@ -113,7 +153,7 @@ describe('ServerAPI promises always settle', () => {
         });
     });
 
-    test.each([undefined, null])('file rejects with a clear error when the file is %p', async files => {
+    test.each([[undefined], [null], [[]]])('file rejects with a clear error when the file is %p', async files => {
         const outcome = (await outcomeOf(Anu.ServerAPI.file('/x', files as unknown as File))) as { rejected: any };
 
         expect(outcome.rejected).toBeInstanceOf(Error);

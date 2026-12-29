@@ -197,7 +197,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `SelectorFn<TInput, TOutput>` | Selector function signature for `createSelector` |
 | `CreateSelectorFn` | Overloaded interface for `Anu.store.createSelector` — enables full type inference on transformation parameters |
 | `ApiSuccessResponse<T>` | Successful HTTP response `{ status: number; response: T \| null }` |
-| `ApiErrorResponse` | Error HTTP response `{ status: number; response: null }` |
+| `ApiErrorResponse<T>` | Error HTTP response `{ status: number; response: T \| null }` |
 | `FormatNumberOptions` | Options for `Anu.Intl.formatNumber` — `Intl.NumberFormatOptions` plus an optional `locale` |
 | `ParseNumberOptions` | Options for `Anu.Intl.parseNumber` — `{ locale?: string }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |

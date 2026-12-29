@@ -482,7 +482,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `SelectorFn<TInput, TOutput>` | Selector function signature for `createSelector` |
 | `CreateSelectorFn` | Overloaded interface for `Anu.store.createSelector` — enables full type inference on transformation parameters |
 | `ApiSuccessResponse<T>` | Successful HTTP response `{ status: number; response: T \| null }` |
-| `ApiErrorResponse` | Error HTTP response `{ status: number; response: null }` |
+| `ApiErrorResponse<T>` | Error HTTP response `{ status: number; response: T \| null }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
 | `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
@@ -1863,7 +1863,7 @@ The <code>Anu.ServerAPI</code> is basically built on top of <code>Promise</code>
 
 Every call settles: any status from <code>200</code> to <code>299</code> resolves the <code>Promise</code>, every other status rejects it.
 
-The <code>.catch()</code> callback receives <code>{ status, response }</code> where <code>response</code> is always <code>null</code> on failure. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
+The <code>.catch()</code> callback receives <code>{ status, response }</code> where <code>response</code> is the parsed JSON body of the error response, or <code>null</code> if the body is empty or not JSON. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
 
 ```typescript
 Anu
@@ -1883,6 +1883,25 @@ Anu
             // Server responded with 404 Not Found.
         } else {
             // Any other HTTP error (403, 500, etc.).
+        }
+    });
+```
+
+Use the <code>ApiErrorResponse&lt;T&gt;</code> type to read the error body in a type-safe way, e.g. to show which form field is invalid:
+
+```typescript
+import Anu, { type ApiErrorResponse } from 'anu-verzum';
+
+interface FormError {
+    error: { fields: Record<string, string> };
+}
+
+Anu
+    .ServerAPI
+    .post('/app/my-server-url/', { name: '' })
+    .catch(({ status, response }: ApiErrorResponse<FormError>) => {
+        if (status === 422) {
+            console.log(response?.error.fields.name); // e.g. 'required'
         }
     });
 ```
@@ -2007,7 +2026,7 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
 <h3 id="file-method">The <strong>FILE</strong> HTTP method</h3>
 
 - The <code>Anu.ServerAPI.file()</code> performs a POST HTTP method and encodes one or more files to send them to the server.
-- If no file is given, no request is sent and the <code>Promise</code> rejects with an <code>Error</code> whose <code>message</code> explains the problem and whose <code>status</code> is <code>0</code>.
+- If no file is given (or the array is empty), no request is sent and the <code>Promise</code> rejects with an <code>Error</code> whose <code>message</code> explains the problem and whose <code>status</code> is <code>0</code>.
 - It takes an <code>url</code> (string), a <code>file</code> (one <code>File</code> object or an <strong>ARRAY</strong> of <code>File</code> objects) argument and an optional <code>data</code> (object) and returns a <code>Promise</code> object:
 
     ```typescript
