@@ -86,12 +86,12 @@ describe('ServerAPI promises always settle', () => {
             expect(rejected).toMatchObject({ status, response: null });
         });
 
-        test('status and response stay enumerable', async () => {
+        test('reason, status and response are enumerable', async () => {
             const promise = Anu.ServerAPI.get('/x');
             requests[0].respond(422, '{"a":1}');
             const { rejected } = (await outcomeOf(promise)) as { rejected: ApiErrorResponse };
 
-            expect({ ...rejected }).toEqual({ status: 422, response: { a: 1 } });
+            expect({ ...rejected }).toEqual({ reason: 'http', status: 422, response: { a: 1 } });
         });
     });
 

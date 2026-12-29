@@ -117,6 +117,9 @@
             <a href="#request-headers">Setting request headers</a>
         </li>
         <li>
+            <a href="#request-timeout">Setting a timeout</a>
+        </li>
+        <li>
             <a href="#aborting-requests">Aborting a request</a>
         </li>
         <li>
@@ -494,10 +497,11 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `SelectorFn<TInput, TOutput>` | Selector function signature for `createSelector` |
 | `CreateSelectorFn` | Overloaded interface for `Anu.store.createSelector` — enables full type inference on transformation parameters |
 | `ApiSuccessResponse<T>` | Successful HTTP response `{ status: number; response: T \| null }` |
-| `ApiErrorResponse<T>` | Rejection value: an `Error` with `{ status: number; response: T \| null }` |
-| `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers? }` |
+| `ApiErrorResponse<T>` | Rejection value: an `Error` with `{ reason: ApiErrorReason; status: number; response: T \| null }` |
+| `ApiErrorReason` | Why a request failed: `'http' \| 'network' \| 'timeout' \| 'abort' \| 'invalid'` |
+| `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers?, timeout? }` |
 | `ApiHeaders` | Request headers object; `null` and `undefined` values are skipped |
-| `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers?, signal? }` |
+| `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers?, signal?, timeout? }` |
 | `ApiPostOptions` | Last argument of `ServerAPI.post()`: `ApiRequestOptions` and `{ keepalive? }` |
 | `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
@@ -1911,7 +1915,17 @@ The <code>Anu.ServerAPI</code> is basically built on top of <code>Promise</code>
 
 Every call settles: any status from <code>200</code> to <code>299</code> resolves the <code>Promise</code>, every other status rejects it.
 
-The <code>.catch()</code> callback receives an <code>Error</code> with a readable <code>message</code> and two extra fields, <code>{ status, response }</code> where <code>response</code> is the parsed JSON body of the error response, or <code>null</code> if the body is empty or not JSON. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
+The <code>.catch()</code> callback receives an <code>Error</code> with a readable <code>message</code> and three extra fields, <code>{ reason, status, response }</code> where <code>response</code> is the parsed JSON body of the error response, or <code>null</code> if the body is empty or not JSON. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
+
+The <code>reason</code> tells why the request failed:
+
+| `reason` | Meaning | `status` |
+|---|---|---|
+| `'http'` | The server answered with an error status | the HTTP status |
+| `'network'` | No response: connection lost, DNS error, CORS rejection | `0` |
+| `'timeout'` | The request took longer than the `timeout` | `0` |
+| `'abort'` | The application aborted it with a `signal` | `0` |
+| `'invalid'` | It could not be sent, e.g. `file()` without a file | `0` |
 
 ```typescript
 Anu
@@ -1920,9 +1934,11 @@ Anu
     .then(({ response }) => {
         // response is MyItem | null
     })
-    .catch(({ status }) => {
-        if (status === 0) {
-            // Network-level failure — no response was received.
+    .catch(({ reason, status }) => {
+        if (reason === 'timeout') {
+            // The server is slow. Offer to try again.
+        } else if (reason === 'network') {
+            // No response was received.
             // Show a "check your connection" message to the user.
         } else if (status === 401) {
             // Server responded with 401 Unauthorized — redirect to login.
@@ -2021,6 +2037,19 @@ Anu.ServerAPI.file('/upload', file, undefined, { headers: { 'X-Request-Id': id }
 - Common headers are sent only to the page's own origin and to the origin of <code>baseURL</code>, so a token cannot leak to another site. To send a header elsewhere, pass it in <code>options</code>.
 - <code>file()</code> ignores <code>Content-Type</code>, because the browser has to set it for uploads.
 
+<h3 id="request-timeout">Setting a timeout</h3>
+
+There is no timeout by default. Set one in milliseconds for every request, for a single one, or both:
+
+```typescript
+Anu.ServerAPI.configure({ timeout: 10000 });
+
+Anu.ServerAPI.get('/report', undefined, { timeout: 60000 }); // overrides the common value
+Anu.ServerAPI.file('/upload', file, undefined, { timeout: 0 }); // no timeout
+```
+
+> The limit covers the whole request, including the upload. A common timeout therefore also stops a large <code>file()</code> upload, so give uploads a longer limit or <code>0</code>.
+
 <h3 id="aborting-requests">Aborting a request</h3>
 
 Every method accepts an <code>AbortSignal</code> in <code>options.signal</code>. Aborting stops the request and rejects the <code>Promise</code> with an <code>Error</code> whose <code>name</code> is <code>'AbortError'</code> and whose <code>status</code> is <code>0</code>. If the signal is already aborted, no request is sent.
@@ -2031,7 +2060,7 @@ const controller = new AbortController();
 Anu.ServerAPI
     .get('/forms', undefined, { signal: controller.signal })
     .catch((error) => {
-        if (error.name === 'AbortError') {
+        if (error.reason === 'abort') {
             return; // Cancelled on purpose, not a network failure.
         }
     });

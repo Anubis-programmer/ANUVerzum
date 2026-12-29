@@ -8,6 +8,7 @@ export class FakeXHR {
     onloadend: (() => void) | null = null;
     upload: { onprogress: ((event: Partial<ProgressEvent>) => void) | null } = { onprogress: null };
     aborted = false;
+    timeout = 0;
     status = 0;
     response = '';
     method = '';

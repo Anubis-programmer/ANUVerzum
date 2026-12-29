@@ -2,16 +2,18 @@ import { isNotNullish } from '../misc/utils';
 
 let _baseURL = '';
 let _headers: ApiHeaders | (() => ApiHeaders) = {};
+let _timeout = 0;
 const _resolveURL = (url: string): string => (/^https?:\/\//.test(url) ? url : `${_baseURL}${url}`);
 
 export type ApiSuccessResponse<T = any> = { status: number; response: T | null };
-export type ApiErrorResponse<T = any> = Error & { status: number; response: T | null };
+export type ApiErrorReason = 'http' | 'network' | 'timeout' | 'abort' | 'invalid';
+export type ApiErrorResponse<T = any> = Error & { reason: ApiErrorReason; status: number; response: T | null };
 
 export type ApiHeaders = Record<string, string | null | undefined>;
-export type ApiRequestOptions = { headers?: ApiHeaders; signal?: AbortSignal };
+export type ApiRequestOptions = { headers?: ApiHeaders; signal?: AbortSignal; timeout?: number };
 export type ApiPostOptions = ApiRequestOptions & { keepalive?: boolean };
 export type ApiFileOptions = ApiRequestOptions & { onProgress?: (fraction: number) => void };
-export type ApiConfig = { baseURL?: string; headers?: ApiHeaders | (() => ApiHeaders) };
+export type ApiConfig = { baseURL?: string; headers?: ApiHeaders | (() => ApiHeaders); timeout?: number };
 
 type SuccessHandler<T> = (result: ApiSuccessResponse<T>) => void;
 type ErrorHandler = (result: ApiErrorResponse) => void;
@@ -30,11 +32,41 @@ const _parseBody = <T>(body: string): T | null => {
     }
 };
 
-const _createError = (message: string, status = 0, response: any = null): ApiErrorResponse =>
-    Object.assign(new Error(message), { status, response });
+const _createError = (
+    reason: ApiErrorReason,
+    message: string,
+    status = 0,
+    response: any = null
+): ApiErrorResponse => Object.assign(new Error(message), { reason, status, response });
 
 const _createAbortError = (): ApiErrorResponse =>
-    Object.assign(_createError('The request was aborted.'), { name: 'AbortError' });
+    Object.assign(_createError('abort', 'The request was aborted.'), { name: 'AbortError' });
+
+const _createTimeoutError = (): ApiErrorResponse => _createError('timeout', 'The request timed out.');
+
+const _createNetworkError = (): ApiErrorResponse =>
+    _createError('network', 'The request failed: no response was received.');
+
+const _toInvalidRequestError = (error: unknown): ApiErrorResponse => {
+    if (!(error instanceof Error)) {
+        return _createError('invalid', String(error));
+    }
+
+    return 'reason' in error
+        ? (error as ApiErrorResponse)
+        : Object.assign(error, { reason: 'invalid' as const, status: 0, response: null });
+};
+
+const _request = <T>(
+    execute: (successHandler: SuccessHandler<T>, errorHandler: ErrorHandler) => void
+): Promise<ApiSuccessResponse<T>> =>
+    new Promise((resolve, reject) => {
+        try {
+            execute(resolve, reject);
+        } catch (error) {
+            reject(_toInvalidRequestError(error));
+        }
+    });
 
 const _settle = <T>(
     status: number,
@@ -45,11 +77,9 @@ const _settle = <T>(
     if (status >= 200 && status < 300) {
         successHandler({ status, response: _parseBody<T>(body) });
     } else {
-        errorHandler(_createError(`The request failed with status ${status}.`, status, _parseBody(body)));
+        errorHandler(_createError('http', `The request failed with status ${status}.`, status, _parseBody(body)));
     }
 };
-
-const _createNetworkError = (): ApiErrorResponse => _createError('The request failed: no response was received.');
 
 const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): XMLHttpRequest => {
     const XHR = new XMLHttpRequest();
@@ -58,7 +88,7 @@ const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandle
         errorHandler(_createNetworkError());
     };
     XHR.ontimeout = () => {
-        errorHandler(_createError('The request timed out.'));
+        errorHandler(_createTimeoutError());
     };
     XHR.onabort = () => {
         errorHandler(_createAbortError());
@@ -129,11 +159,21 @@ const _setHeaders = (XHR: XMLHttpRequest, headers: Map<string, [string, string]>
     });
 };
 
+const MAX_TIMEOUT = 2 ** 31 - 1;
+
+const _resolveTimeout = ({ timeout }: ApiRequestOptions): number => {
+    const limit = timeout ?? _timeout;
+
+    return limit > 0 && limit < Infinity ? Math.min(limit, MAX_TIMEOUT) : 0;
+};
+
 const _send = (
     XHR: XMLHttpRequest,
-    { signal }: ApiRequestOptions,
+    options: ApiRequestOptions,
     body?: XMLHttpRequestBodyInit
 ): void => {
+    const { signal } = options;
+
     if (signal) {
         if (signal.aborted) {
             throw _createAbortError();
@@ -145,6 +185,7 @@ const _send = (
         XHR.onloadend = () => signal.removeEventListener('abort', abort);
     }
 
+    XHR.timeout = _resolveTimeout(options);
     XHR.send(body);
 };
 
@@ -210,10 +251,38 @@ const _sendKeepAlive = <T>(
         throw _createAbortError();
     }
 
+    const controller = new AbortController();
+    const timeout = _resolveTimeout(options);
+    let failure: ApiErrorResponse | null = null;
+
+    const cancel = (error: ApiErrorResponse): void => {
+        failure = failure ?? error;
+        controller.abort();
+    };
+    const abort = (): void => cancel(_createAbortError());
+    const timer = timeout > 0 ? setTimeout(() => cancel(_createTimeoutError()), timeout) : null;
+    const release = (): void => {
+        signal?.removeEventListener('abort', abort);
+
+        if (timer !== null) {
+            clearTimeout(timer);
+        }
+    };
+
+    signal?.addEventListener('abort', abort);
+
     window
-        .fetch(url, { method: 'POST', headers, body, signal, keepalive: true })
-        .then(response => response.text().then(text => _settle(response.status, text, successHandler, errorHandler)))
-        .catch(() => errorHandler(signal?.aborted ? _createAbortError() : _createNetworkError()));
+        .fetch(url, { method: 'POST', headers, body, signal: controller.signal, keepalive: true })
+        .then(response =>
+            response.text().then(text => {
+                release();
+                _settle(response.status, text, successHandler, errorHandler);
+            })
+        )
+        .catch(() => {
+            release();
+            errorHandler(failure ?? _createNetworkError());
+        });
 };
 
 const _serverPostAPI =
@@ -256,7 +325,7 @@ const _serverFileAPI =
     (url: string, files: File | File[], data: Record<string, any> = {}, options: ApiFileOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
         if (!files || (Array.isArray(files) && files.length === 0)) {
-            errorHandler(_createError('ServerAPI.file() requires a file or an array of files.'));
+            errorHandler(_createError('invalid', 'ServerAPI.file() requires a file or an array of files.'));
 
             return;
         }
@@ -297,7 +366,7 @@ const _serverFileAPI =
     };
 
 const ServerAPI = {
-    configure: ({ baseURL, headers }: ApiConfig): void => {
+    configure: ({ baseURL, headers, timeout }: ApiConfig): void => {
         if (isNotNullish(baseURL)) {
             _baseURL = baseURL.replace(/\/$/, '');
         }
@@ -305,38 +374,42 @@ const ServerAPI = {
         if (isNotNullish(headers)) {
             _headers = headers;
         }
+
+        if (isNotNullish(timeout)) {
+            _timeout = timeout;
+        }
     },
     get: <T = any>(
         url: string,
         params?: Record<string, any>,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverGetAPI(url, params, options)),
+        _request(_serverGetAPI(url, params, options)),
     post: <T = any>(
         url: string,
         data?: unknown,
         options?: ApiPostOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverPostAPI(url, data, options)),
+        _request(_serverPostAPI(url, data, options)),
     put: <T = any>(
         url: string,
         data?: unknown,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverPutAPI(url, data, options)),
+        _request(_serverPutAPI(url, data, options)),
     delete: <T = any>(
         url: string,
         params?: Record<string, any>,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverDeleteAPI(url, params, options)),
+        _request(_serverDeleteAPI(url, params, options)),
     file: <T = any>(
         url: string,
         files: File | File[],
         data?: Record<string, any>,
         options?: ApiFileOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverFileAPI(url, files, data, options))
+        _request(_serverFileAPI(url, files, data, options))
 };
 
 export default ServerAPI;

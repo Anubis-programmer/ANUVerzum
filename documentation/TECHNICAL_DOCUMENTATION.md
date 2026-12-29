@@ -241,7 +241,7 @@ export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, Funct
 export type { ContextValue, ConsumerProps };
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware,
               Store, SelectorFn, CreateSelectorFn };
-export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions, ApiPostOptions, ApiFileOptions };
+export type { ApiSuccessResponse, ApiErrorResponse, ApiErrorReason, ApiConfig, ApiHeaders, ApiRequestOptions, ApiPostOptions, ApiFileOptions };
 export type { AbbreviateNumberOptions, FormatNumberOptions, FormatDateOptions, ParseNumberOptions };
 export type { HeadProps };
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener };
@@ -1592,12 +1592,16 @@ const _setXHR = <T>(
 ```
 
 Four event handlers are registered on every XHR:
-- `onerror` → `errorHandler` with an `Error` that also carries `status: 0` and `response: null` — network-level failure.
-- `ontimeout` → same as `onerror` — request timed out.
-- `onabort` → `errorHandler` with an `Error` named `AbortError` that also carries `status: 0` and `response: null`.
-- `onload` → any `XHR.status` in `200–299` is a success and every other status calls `errorHandler` with that status code. Both paths pass the body through the shared `_parseBody` helper: `JSON.parse(response)`, with `null` for an empty body or invalid JSON (the latter is logged with `console.error`). The error body is typed through `ApiErrorResponse<T>`. There is no list of known codes, so a non-standard status (e.g. `419`) still settles the promise.
+- `onerror` → `errorHandler` with the reason `network` — no response was received.
+- `ontimeout` → `errorHandler` with the reason `timeout`.
+- `onabort` → `errorHandler` with the reason `abort`; the `name` of this error is `AbortError`.
+- `onload` → any `XHR.status` in `200–299` is a success and every other status calls `errorHandler` with that status code and the reason `http`. Both paths pass the body through the shared `_parseBody` helper: `JSON.parse(response)`, with `null` for an empty body or invalid JSON (the latter is logged with `console.error`). The error body is typed through `ApiErrorResponse<T>`. There is no list of known codes, so a non-standard status (e.g. `419`) still settles the promise.
 
-Every rejection value is a real `Error` built by `_createError(message, status, response)`, so generic code that checks `instanceof Error` or reads `message` works. `status` and `response` are own enumerable properties, so handlers that destructure `{ status, response }` work as well.
+Every rejection value is a real `Error` built by `_createError(reason, message, status, response)`, so generic code that checks `instanceof Error` or reads `message` works. `reason`, `status` and `response` are own enumerable properties, so handlers that destructure them work as well.
+
+`_request` wraps every method instead of a bare `new Promise`. If something throws before the request is sent (a `headers` function, an invalid URL, data that is not serializable), it keeps the original error and adds the reason `invalid`, `status: 0` and `response: null`. A `file()` call without a file has the same reason.
+
+**Timeout.** `_resolveTimeout` takes `options.timeout`, or the common `_timeout` set by `configure`. `0`, a negative value, `NaN` and `Infinity` mean no limit, which is the default. The XHR path sets `XHR.timeout`, and the keepalive path uses a timer with its own `AbortController`, because `fetch` has no timeout. The limit covers the whole request, including the upload of the body.
 
 A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout, abort, or a `file()` call without a file, which sends no request), as opposed to a real HTTP error code.
 
