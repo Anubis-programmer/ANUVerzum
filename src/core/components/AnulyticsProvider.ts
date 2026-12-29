@@ -23,7 +23,12 @@ type UserActionEvent = {
     };
 };
 
+const DEFAULT_BATCH_SIZE = 10;
+const DEFAULT_BATCH_INTERVAL = 5000;
+
 type TrackedActions = Record<string, string[]>;
+
+type QueuedEvent = { eventType: AnulyticsEventType; body: Record<string, any> };
 
 export interface AnulyticsProviderProps extends Props {
     analyticsUrl: string;
@@ -34,6 +39,8 @@ export interface AnulyticsProviderProps extends Props {
     onFail: (status: number) => void;
     trackedActions?: TrackedActions;
     trackBots?: boolean;
+    batchSize?: number;
+    batchInterval?: number;
 }
 
 const hasOwn = (value: unknown, key: string): value is Record<string, any> =>
@@ -72,6 +79,8 @@ const _isBot = (): boolean =>
 const AnulyticsState = (() => {
     let _provider: { props: AnulyticsProviderProps } | null = null;
     let _startDate = 0;
+    let _queue: QueuedEvent[] = [];
+    let _timer: ReturnType<typeof setTimeout> | null = null;
 
     const isTracked = (eventType: AnulyticsEventType): boolean => {
         if (!_provider || _provider.props.enabled !== true) {
@@ -87,25 +96,72 @@ const AnulyticsState = (() => {
         return !events || events.indexOf(eventType) > -1;
     };
 
-    const send = (eventType: AnulyticsEventType, event: Record<string, any>, extra?: Record<string, any>): void => {
-        if (!_provider || !isTracked(eventType)) {
+    const takeQueue = (): QueuedEvent[] => {
+        const queue = _queue;
+        _queue = [];
+
+        if (_timer !== null) {
+            clearTimeout(_timer);
+            _timer = null;
+        }
+
+        return queue;
+    };
+
+    const flush = (keepalive = false): void => {
+        const events = takeQueue().filter(({ eventType }) => isTracked(eventType));
+
+        if (!_provider || events.length === 0) {
             return;
         }
 
-        const { analyticsUrl, userData, onSuccess, onFail } = _provider.props;
+        const { analyticsUrl, onSuccess, onFail } = _provider.props;
 
         ServerAPI.post(
             analyticsUrl,
-            { startDate: _startDate, user: userData || {}, [eventType]: event, ...extra },
-            { keepalive: eventType === EventTypes.PAGE_LEAVE }
+            events.map(({ body }) => body),
+            { keepalive }
         )
             .then(({ response }) => onSuccess(response))
             .catch(({ status }) => onFail(status));
     };
 
+    const enqueue = (eventType: AnulyticsEventType, event: Record<string, any>, extra?: Record<string, any>): void => {
+        if (!_provider || !isTracked(eventType)) {
+            return;
+        }
+
+        const body = { startDate: _startDate, user: _provider.props.userData || {}, [eventType]: event, ...extra };
+
+        try {
+            _queue.push({ eventType, body: JSON.parse(JSON.stringify(body)) });
+        } catch (error) {
+            console.error('Anulytics event dropped, it cannot be sent as JSON:', (error as Error).message);
+        }
+    };
+
+    const send = (eventType: AnulyticsEventType, event: Record<string, any>): void => {
+        enqueue(eventType, event);
+
+        if (!_provider || _queue.length === 0) {
+            return;
+        }
+
+        const { batchSize = DEFAULT_BATCH_SIZE, batchInterval = DEFAULT_BATCH_INTERVAL } = _provider.props;
+
+        if (document.visibilityState === 'hidden') {
+            flush(true);
+        } else if (_queue.length >= batchSize) {
+            flush();
+        } else if (_timer === null) {
+            _timer = setTimeout(() => flush(), batchInterval);
+        }
+    };
+
     return {
         isTracked,
         start: (provider: { props: AnulyticsProviderProps }): void => {
+            flush();
             _provider = provider;
             _startDate = new Date().getTime();
 
@@ -117,10 +173,16 @@ const AnulyticsState = (() => {
         },
         stop: (provider: { props: AnulyticsProviderProps } | null = _provider): void => {
             if (_provider === provider) {
+                takeQueue();
                 _provider = null;
             }
         },
         sendEvent: send,
+        flush,
+        sendPageLeave: (event: Record<string, any>, extra: Record<string, any>): void => {
+            enqueue(EventTypes.PAGE_LEAVE, event, extra);
+            flush(true);
+        },
         trackEvent: (
             {
                 type,
@@ -226,6 +288,7 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
 
     componentWillUnmount(): void {
         document.removeEventListener('visibilitychange', this.handleVisibilityChange as EventListener);
+        AnulyticsState.flush();
         this.syncTracking(false);
     }
 
@@ -244,10 +307,6 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
     }
 
     handleVisibilityChange(): void {
-        if (!AnulyticsState.isTracked(EventTypes.PAGE_LEAVE)) {
-            return;
-        }
-
         if (document.visibilityState === 'hidden') {
             const url = window.location.pathname;
             let ua: { userAgent: any; mobile: boolean; platform: string };
@@ -264,8 +323,7 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
                 };
             }
 
-            AnulyticsState.sendEvent(
-                EventTypes.PAGE_LEAVE,
+            AnulyticsState.sendPageLeave(
                 {
                     eventType: url,
                     timestamp: new Date().getTime(),

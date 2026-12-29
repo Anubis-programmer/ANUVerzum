@@ -2146,28 +2146,30 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
 <h2 id="anulytics-api">Tracking users - <strong>The Anulytics API</strong></h2>
 
 <strong><code>&lt;ANUVerzum /&gt;</code> JS Framework</strong> comes with its built-in analytics tool.<br>
-Every tracked event (user interaction, navigation, state change, page leave) is sent to your server immediately as an individual HTTP POST request.
+Tracked events (user interaction, navigation, state change, page leave) are collected and sent to your server together, in one HTTP POST request.
 - It has two public interfaces: <code>&lt;Anu.Anulytics.Provider /&gt;</code> and <code>Anu.Anulytics.trackEvent()</code>.
 - In order to use the built-in analytics tool, you must wrap all your components you want to track within <code>&lt;Anu.Anulytics.Provider /&gt;</code> component
 (without this, you can't use <code>Anu.Anulytics.trackEvent()</code> event tracker functionality).
 
 <h3 id="anulytics-provider">Wrapping up your front-end project within the <code>&lt;Anu.Anulytics.Provider /&gt;</code> component</h3>
 
-- This component configures the analytics endpoint and sends each tracked event to the server as an individual HTTP POST request. It accepts any number of children (typically your app root).
-- Every event — initialization, navigation, user action, state change, or page leave — is sent immediately when it occurs.
+- This component configures the analytics endpoint and sends the tracked events to the server in batches. It accepts any number of children (typically your app root).
+- Waiting events are sent when 10 of them are collected, 5 seconds after the first one, or when the page gets hidden, whichever comes first. Their order and original time are kept.
 - <strong>Tracking is off by default.</strong> Nothing is sent until <code>enabled</code> is <code>true</code>.
-- It takes 8 properties:
+- It takes 10 properties:
     - <code>analyticsUrl</code>, which is a string that represents the URL of the server you want to send the data you collected.
     - <code>enabled</code> (optional, <code>false</code> by default) switches tracking on and off. It can change at any time, for example when the visitor gives or withdraws consent, and the children are not remounted.
-    While it is off, events are neither sent nor stored, so nothing is sent afterwards either. Only the value <code>true</code> switches it on. Asking for the consent and storing it is the task of your application.
+    While it is off, events are neither sent nor stored, so nothing is sent afterwards either. Switching it off also drops the events that are still waiting. Only the value <code>true</code> switches it on. Asking for the consent and storing it is the task of your application.
     - <code>events</code> (optional) is the list of event types to send, e.g. <code>['navigation', 'userAction']</code>. Without it, all types are sent.
-    - <code>userData</code> is an object of data about the user. It can change at any time, e.g. after a login or logout, and the next event contains the new value.
+    - <code>userData</code> is an object of data about the user. It can change at any time, e.g. after a login or logout, and the next event contains the new value. Events that are already waiting keep the old one.
     Make sure that you ask for permissions from the end-users and build the <code>userData</code> object accordingly in order to stay GDPR-compliant.
     Always ask permission from the end-user, highlighting the types of data you wish to use.
+    - <code>batchSize</code> (optional, <code>10</code> by default) is the number of waiting events that triggers sending. With <code>1</code>, every event is sent at once.
+    - <code>batchInterval</code> (optional, <code>5000</code> by default) is the longest time in milliseconds an event waits.
     - <code>trackBots</code> (optional, <code>false</code> by default) switches off the filter for automated browsers. By default no event is sent from a browser driven by a tool such as Selenium, Playwright or Cypress, so tests and robots do not distort the statistics.
     Set it only in the end-to-end tests of the analytics itself, e.g. <code>trackBots={process.env.E2E === 'true'}</code>. <code>enabled</code> must still be <code>true</code>.
-    - <code>onSuccess</code> callback is a custom callback function that will be fired when data transmission ended successfully.
-    - <code>onFail</code> callback is a custom callback function that will be fired when data transmission failed.
+    - <code>onSuccess</code> callback is a custom callback function that will be fired when data transmission ended successfully, once per request.
+    - <code>onFail</code> callback is a custom callback function that will be fired when data transmission failed, once per request.
     - <code>trackedActions</code> (optional) lists the action fields to send when an action is dispatched. The key is the action type, the value is a list of fields of the action. A dot reads a nested field.
     Without it, only the action type, the time and the path are sent. The store state is never sent.
     List a field only if it holds no personal data, or if the user agreed to it. A listed object is sent with everything in it.
@@ -2202,12 +2204,14 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         );
         ```
 
-    - Each POST body sent to the server has the following shape — one event per request:
+    - Each POST body sent to the server is an <strong>array</strong> of events, even if there is only one:
 
         ```typescript
         type EventKey = 'initialization' | 'navigation' | 'userAction' | 'stateChange' | 'pageLeave';
 
-        type PostBody = {
+        type PostBody = AnulyticsEvent[];
+
+        type AnulyticsEvent = {
             startDate: number;              // start of tracking — session identifier
             user: Record<string, unknown>;
         } & {

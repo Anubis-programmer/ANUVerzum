@@ -28,6 +28,7 @@ describe('Anulytics bot filter', () => {
         render(
             h(Anulytics.Provider, {
                 enabled: true,
+                batchSize: 1,
                 analyticsUrl: '/analytics',
                 onSuccess: () => {},
                 onFail: () => {},
@@ -40,7 +41,7 @@ describe('Anulytics bot filter', () => {
         visibility.mockReturnValue('hidden');
         document.dispatchEvent(new Event('visibilitychange'));
 
-        return postSpy.mock.calls.map(([, body]) => Object.keys(body)[2]);
+        return postSpy.mock.calls.map(([, [body]]) => Object.keys(body)[2]);
     };
 
     const ALL = ['initialization', 'stateChange', 'userAction', 'navigation', 'pageLeave'];

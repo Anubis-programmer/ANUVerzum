@@ -249,11 +249,13 @@ While tracking is on, every dispatched action sends an event with the action typ
 
 The key is the action type, the value is a list of fields of the action. A dot reads a nested field.
 
+Events are sent together as a JSON array: when 10 are waiting (`batchSize`), 5 seconds after the first one (`batchInterval`), or when the page is hidden.
+
 Automated browsers (`navigator.webdriver`, Cypress and similar) send no events. End-to-end tests of the analytics itself can switch this filter off with the `trackBots` prop.
 
 `Anu.Anulytics.trackEvent(event, props)` sends neither the value of the field nor the key code. Pass a needed value in `props`. `props` is sent unchanged, so do not put personal data in it.
 
-**Breaking changes:** tracking used to start on mount; now it needs `enabled`. `startDate` is the start of tracking instead of the page load. Earlier versions also sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields. Automated browsers send no events of any type unless `trackBots` is set.
+**Breaking changes:** tracking used to start on mount; now it needs `enabled`. `startDate` is the start of tracking instead of the page load. Earlier versions also sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields. Automated browsers send no events of any type unless `trackBots` is set. The analytics endpoint now receives an array of events instead of a single event object.
 
 <hr>
 

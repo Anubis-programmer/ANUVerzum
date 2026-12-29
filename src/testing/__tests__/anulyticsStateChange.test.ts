@@ -9,6 +9,7 @@ const reducer = (state: State = { password: 'secret' }, action: Record<string, a
 const provider = (trackedActions?: Record<string, string[]>) =>
     Anu.createElement(Anu.Anulytics.Provider, {
         enabled: true,
+        batchSize: 1,
         analyticsUrl: '/analytics',
         onSuccess: () => {},
         onFail: () => {},
@@ -28,7 +29,7 @@ describe('Anulytics state change events', () => {
     const dispatch = (action: { type: string; [key: string]: any }) => {
         Anu.store.createStore<State>(reducer, { password: 'secret' }).dispatch(action);
 
-        return postSpy.mock.calls[postSpy.mock.calls.length - 1][1].stateChange;
+        return postSpy.mock.calls[postSpy.mock.calls.length - 1][1][0].stateChange;
     };
 
     test('send only the type, time and path by default', () => {

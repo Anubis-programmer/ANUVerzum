@@ -102,25 +102,27 @@ describe('ServerAPI.post with keepalive', () => {
 
 describe('Anulytics page leave event', () => {
     const leave = () => {
-        const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
         window.matchMedia = jest.fn(() => ({ matches: false })) as any;
         render(
             Anu.createElement(Anu.Anulytics.Provider, {
                 enabled: true,
+                batchSize: 1,
                 analyticsUrl: '/analytics',
                 userData: { id: 7 },
                 onSuccess: () => {},
                 onFail: () => {}
             })
         );
+        visibility.mockReturnValue('hidden');
         document.dispatchEvent(new Event('visibilitychange'));
         visibility.mockRestore();
     };
 
     test('is the only event sent with keepalive, in the common body format', () => {
         leave();
-        const first = JSON.parse(requests[0].sentArgs![0] as string);
-        const last = JSON.parse(fetchMock.mock.calls[0][1].body);
+        const [first] = JSON.parse(requests[0].sentArgs![0] as string);
+        const [last] = JSON.parse(fetchMock.mock.calls[0][1].body);
 
         expect(requests).toHaveLength(1);
         expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -134,6 +136,6 @@ describe('Anulytics page leave event', () => {
         delete (window as any).fetch;
         leave();
 
-        expect(JSON.parse(requests[1].sentArgs![0] as string)).toHaveProperty('pageLeave');
+        expect(JSON.parse(requests[1].sentArgs![0] as string)[0]).toHaveProperty('pageLeave');
     });
 });

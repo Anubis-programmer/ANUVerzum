@@ -15,7 +15,7 @@ describe('Anulytics.trackEvent', () => {
         const { container } = render(
             Anu.createElement(
                 Anu.Anulytics.Provider,
-                { enabled: true, analyticsUrl: '/analytics', onSuccess: () => {}, onFail: () => {} },
+                { enabled: true, batchSize: 1, analyticsUrl: '/analytics', onSuccess: () => {}, onFail: () => {} },
                 Anu.createElement('input', {
                     id: 'email',
                     name: 'mail',
@@ -27,7 +27,7 @@ describe('Anulytics.trackEvent', () => {
         input.value = 'typed';
         input.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', code: 'KeyA', keyCode: 65, bubbles: true }));
 
-        return postSpy.mock.calls[postSpy.mock.calls.length - 1][1].userAction;
+        return postSpy.mock.calls[postSpy.mock.calls.length - 1][1][0].userAction;
     };
 
     test('sends neither the typed value nor the key code', () => {
@@ -54,6 +54,6 @@ describe('Anulytics.trackEvent', () => {
     test('sends the content of props unchanged, even a value or a key code', () => {
         const props = { value: 'typed', keyCode: 65, nested: { list: [1, null, ''] } };
 
-        expect(typeInto(props).properties.props).toBe(props);
+        expect(typeInto(props).properties.props).toEqual(props);
     });
 });

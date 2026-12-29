@@ -1406,35 +1406,44 @@ Because `Feature.Provider` is `ContextProvider` (not the typed `Provider`), prop
 
 <h2 id="anulytics">Analytics — <code>src/core/components/AnulyticsProvider.ts</code></h2>
 
-The Anulytics module tracks user interaction, navigation, and state change events and sends each event to a server endpoint immediately as a separate POST request.
+The Anulytics module tracks user interaction, navigation, and state change events and sends them to a server endpoint in batches, as a JSON array in one POST request.
 
 <h3 id="anulytics-state-singleton">The <code>AnulyticsState</code> singleton</h3>
 
-`AnulyticsState` is a module-level IIFE. It stores no configuration of its own, only a reference to the provider that is currently tracking, and owns the single `send` helper:
+`AnulyticsState` is a module-level IIFE. It stores no configuration of its own, only a reference to the provider that is currently tracking and the queue of waiting events:
 
 ```typescript
 const AnulyticsState = (() => {
     let _provider: { props: AnulyticsProviderProps } | null = null;
     let _startDate = 0;
+    let _queue: QueuedEvent[] = [];
+    let _timer: ReturnType<typeof setTimeout> | null = null;
 
-    return { isTracked, start, stop, sendEvent, trackEvent, trackStateChange };
+    return { isTracked, start, stop, flush, sendEvent, sendPageLeave, trackEvent, trackStateChange };
 })();
 ```
 
-`send` reads `analyticsUrl`, `userData`, `onSuccess` and `onFail` from the live props of the provider for every event, so a changed prop applies to the next event. The singleton exposes:
+**Batching.** `enqueue` builds the event body and stores a JSON copy of it, so the time, `userData` and `props` are those of the moment of the event, even if the objects change later. An event that cannot be serialized (e.g. a circular reference) is dropped with a `console.error` and does not affect the application or the other events. `send` then calls `flush` when one of these is true:
 
-- `isTracked(eventType)` — `true` only if a provider has started, its current `enabled` prop is exactly `true`, the browser is not automated (or `trackBots` is `true`), and `events` is missing or contains the type. `send` checks it for every event, so there is one place that decides whether anything leaves the page.
+- `batchSize` events are waiting (10 by default);
+- `batchInterval` milliseconds have passed since the first waiting event (5000 by default);
+- the page is hidden, because no further event would trigger the sending before it closes.
+
+`flush(keepalive)` empties the queue, leaves out events whose type is no longer tracked, and posts the rest as one array in their original order. The body is always an array, even for one event. It reads `analyticsUrl`, `onSuccess` and `onFail` from the live props of the provider, and the callbacks run once per batch. The singleton exposes:
+
+- `isTracked(eventType)` — `true` only if a provider has started, its current `enabled` prop is exactly `true`, the browser is not automated (or `trackBots` is `true`), and `events` is missing or contains the type. It is checked both when an event is queued and when the batch is sent.
 - `start(provider)` — stores the provider, sets `_startDate` (sent as `startDate`, the session identifier) and sends the `initialization` event.
-- `stop(provider?)` — forgets the provider. A provider can only stop itself, not another one that has started since.
-- `sendEvent(eventType, event, extra?)` — sends one event; `extra` is merged at the top level (used to attach `system` to `pageLeave`).
+- `stop(provider?)` — drops the waiting events and forgets the provider. A provider can only stop itself, not another one that has started since.
+- `sendEvent(eventType, event)` — queues one event.
+- `sendPageLeave(event, extra)` — queues the `pageLeave` event with `extra` (`system`) merged at its top level, then flushes the queue with `keepalive`. The queue is flushed even if `pageLeave` itself is not tracked.
 - `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object. It reads the event type, the target's `id`, `name` and `nodeName`, and the pointer and scroll positions. It never reads `target.value` or `keyCode`, because that would record what the visitor types. `props` is sent unchanged.
 - `trackStateChange(action)` — builds and sends a `stateChange` event (called automatically by the store).
 
 **Privacy of `stateChange` events.** By default an event holds the action type (`eventType`), the time and the path (`properties.url`). `pickTrackedFields` adds `properties.action` only when `trackedActions` lists fields for that action type and at least one of them exists. The keys of that object are the listed paths (`{ 'payload.patternId': 3 }`). `readField` follows own properties only, so a missing field, a `null` parent or an inherited name such as `toString` is left out without an error. The previous and next state never reach this module.
 
-**Consent.** `enabled` is `false` by default. Because the reconciler updates `instance.props` before it renders, switching it to `false` blocks events already in the commit that brings the change, including those sent from a child's `componentDidUpdate`. Switching it to `true` takes effect in the provider's own lifecycle, so `initialization` is always the first event. Events are never queued: while tracking is off they are dropped. A request that has already been sent is not aborted. `_startDate` is set at the start of tracking, not at module load, so the time before the consent is not recorded.
+**Consent.** `enabled` is `false` by default. Because the reconciler updates `instance.props` before it renders, switching it to `false` blocks events already in the commit that brings the change, including those sent from a child's `componentDidUpdate`. Switching it to `true` takes effect in the provider's own lifecycle, so `initialization` is always the first event. While tracking is off, events are dropped instead of queued, and switching it off drops the waiting ones. A request that has already been sent is not aborted. `_startDate` is set at the start of tracking, not at module load, so the time before the consent is not recorded.
 
-Each POST body has the shape:
+Each POST body is an array of events with this shape:
 
 ```typescript
 {
@@ -1455,13 +1464,12 @@ Each POST body has the shape:
 class AnulyticsProvider extends Component<AnulyticsProviderProps>
 ```
 
-`componentDidMount` and `componentDidUpdate` both call `syncTracking`, which compares `enabled` with the instance's `isStarted` field and calls `AnulyticsState.start` or `stop` only when it changed. It also registers a `visibilitychange` listener on mount. On unmount, it removes the listener and stops tracking. `render` returns the children in every case, so switching never remounts them.
+`componentDidMount` and `componentDidUpdate` both call `syncTracking`, which compares `enabled` with the instance's `isStarted` field and calls `AnulyticsState.start` or `stop` only when it changed. It also registers a `visibilitychange` listener on mount. On unmount, it removes the listener, sends the waiting events if tracking is enabled, and stops tracking. `render` returns the children in every case, so switching never remounts them.
 
-If `pageLeave` is tracked and `document.visibilityState === 'hidden'` (tab switch, minimize, browser close), the component sends a `pageLeave` event with system metadata as `extra`:
+When `document.visibilityState === 'hidden'` (tab switch, minimize, browser close), the component sends a `pageLeave` event with system metadata as `extra`:
 
 ```typescript
-AnulyticsState.sendEvent(
-    EventTypes.PAGE_LEAVE,
+AnulyticsState.sendPageLeave(
     { eventType: url, timestamp: new Date().getTime(), properties: {} },
     {
         system: {
@@ -1474,7 +1482,7 @@ AnulyticsState.sendEvent(
 );
 ```
 
-`send` passes `keepalive: true` to `ServerAPI.post` for `pageLeave` only, so the event survives the closing of the page. The body is built in the same place as for every other event.
+A batch sent while the page is hidden goes with `keepalive: true`, so it survives the closing of the page. Other batches use a normal request.
 
 User agent data: prefers `navigator.userAgentData` (modern structured API) with fallback to the legacy `navigator.userAgent` string.
 

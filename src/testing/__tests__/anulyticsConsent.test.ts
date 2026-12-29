@@ -29,7 +29,7 @@ describe('Anulytics consent', () => {
     const app = (options: Options = {}, ...children: any[]) =>
         h(
             Anulytics.Provider,
-            { analyticsUrl: '/analytics', onSuccess: () => {}, onFail: () => {}, ...options },
+            { batchSize: 1, analyticsUrl: '/analytics', onSuccess: () => {}, onFail: () => {}, ...options },
             ...children
         );
 
@@ -45,7 +45,7 @@ describe('Anulytics consent', () => {
     };
 
     const sentTypes = () =>
-        postSpy.mock.calls.map(([, body]) =>
+        postSpy.mock.calls.map(([, [body]]) =>
             Object.keys(body).find(key => ['startDate', 'user', 'system'].indexOf(key) === -1)
         );
 
@@ -70,7 +70,7 @@ describe('Anulytics consent', () => {
         rerender(app({ enabled: true }));
 
         expect(sentTypes()).toEqual(['initialization']);
-        expect(postSpy.mock.calls[0][1].initialization.eventType).toBe('/next');
+        expect(postSpy.mock.calls[0][1][0].initialization.eventType).toBe('/next');
     });
 
     test('the session starts when tracking is switched on, not before', () => {
@@ -82,7 +82,7 @@ describe('Anulytics consent', () => {
         store.dispatch({ type: 'a' });
         now.mockRestore();
 
-        const [first, second] = postSpy.mock.calls.map(([, body]) => body);
+        const [first, second] = postSpy.mock.calls.map(([, [body]]) => body);
         expect(first.startDate).toBe(2000);
         expect(first.initialization.timestamp).toBe(2000);
         expect(second.startDate).toBe(2000);
@@ -159,7 +159,7 @@ describe('Anulytics consent', () => {
     });
 
     test('userData follows a login and a logout', () => {
-        const users = () => postSpy.mock.calls.map(([, body]) => body.user);
+        const users = () => postSpy.mock.calls.map(([, [body]]) => body.user);
         const { rerender } = render(app({ enabled: true }));
         rerender(app({ enabled: true, userData: { id: 7 } }));
         store.dispatch({ type: 'a' });
