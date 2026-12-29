@@ -1,44 +1,8 @@
 import Anu from '../../index';
 import type { ApiErrorResponse } from '../../index';
+import { installFakeXHR, requests, restoreXHR } from './fakeXHR';
 
 const PENDING = Symbol('pending');
-
-let requests: FakeXHR[] = [];
-
-class FakeXHR {
-    onload: (() => void) | null = null;
-    onerror: (() => void) | null = null;
-    ontimeout: (() => void) | null = null;
-    status = 0;
-    response = '';
-    method = '';
-    url = '';
-    headers: Record<string, string> = {};
-    sentArgs: unknown[] | null = null;
-
-    constructor() {
-        requests.push(this);
-    }
-
-    open(method: string, url: string): void {
-        this.method = method;
-        this.url = url;
-    }
-
-    setRequestHeader(name: string, value: string): void {
-        this.headers[name.toLowerCase()] = value;
-    }
-
-    send(...args: unknown[]): void {
-        this.sentArgs = args;
-    }
-
-    respond(status: number, response = ''): void {
-        this.status = status;
-        this.response = response;
-        this.onload!();
-    }
-}
 
 const outcomeOf = (promise: Promise<unknown>): Promise<unknown> =>
     Promise.race([
@@ -50,16 +14,8 @@ const outcomeOf = (promise: Promise<unknown>): Promise<unknown> =>
     ]);
 
 describe('ServerAPI promises always settle', () => {
-    const originalXHR = window.XMLHttpRequest;
-
-    beforeEach(() => {
-        requests = [];
-        window.XMLHttpRequest = FakeXHR as unknown as typeof XMLHttpRequest;
-    });
-
-    afterEach(() => {
-        window.XMLHttpRequest = originalXHR;
-    });
+    beforeEach(installFakeXHR);
+    afterEach(restoreXHR);
 
     test.each([200, 204, 226, 250, 299])('status %i resolves', async status => {
         const promise = Anu.ServerAPI.get('/x');

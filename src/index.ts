@@ -50,7 +50,7 @@ export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, Funct
 export type { ErrorInfo } from './core/components/Component';
 export type { ContextValue, ConsumerProps } from './core/components/Context';
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware, Store, SelectorFn, CreateSelectorFn } from './store/store';
-export type { ApiSuccessResponse, ApiErrorResponse } from './server-api/server-api';
+export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions } from './server-api/server-api';
 export { Component, PureComponent, Fragment, createElement, cloneElement, isValidElement, Children, createRef, createPortal, createContext, lazy, memo, render, goTo };
 export type { LazyOptions } from './core/lazy';
 export { AnulyticsProvider, trackEvent };

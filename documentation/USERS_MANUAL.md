@@ -111,6 +111,9 @@
             <a href="#configure-base-url">Configuring the base URL</a>
         </li>
         <li>
+            <a href="#request-headers">Setting request headers</a>
+        </li>
+        <li>
             <a href="#get-and-delete-methods">GET and DELETE HTTP methods</a>
         </li>
         <li>
@@ -483,6 +486,9 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `CreateSelectorFn` | Overloaded interface for `Anu.store.createSelector` — enables full type inference on transformation parameters |
 | `ApiSuccessResponse<T>` | Successful HTTP response `{ status: number; response: T \| null }` |
 | `ApiErrorResponse<T>` | Error HTTP response `{ status: number; response: T \| null }` |
+| `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers? }` |
+| `ApiHeaders` | Request headers object; `null` and `undefined` values are skipped |
+| `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers? }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
 | `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
@@ -1954,6 +1960,24 @@ npm install --save-dev cross-env
 ```
 
 This is not a `.env` file — `cross-env` sets the variable directly in the process environment before webpack runs, and `DefinePlugin` reads it at build time and bakes the value into the bundle as a string literal.
+
+<h3 id="request-headers">Setting request headers</h3>
+
+Use <code>configure()</code> for headers that every request needs, and the optional last <code>options</code> argument for a single request:
+
+```typescript
+Anu.ServerAPI.configure({ baseURL: '/app', headers: () => ({ 'X-CSRF-Token': token }) });
+
+Anu.ServerAPI.post('/forms', data, { headers: { 'X-Request-Id': id } });
+Anu.ServerAPI.get('/forms', undefined, { headers: { 'X-Request-Id': id } });
+Anu.ServerAPI.file('/upload', file, undefined, { headers: { 'X-Request-Id': id } });
+```
+
+- <code>headers</code> in <code>configure()</code> is an object or a function. A function runs for every request, so a changed token is used at once.
+- <code>configure()</code> changes only the fields it is given, so the base URL and the headers can be set separately. <code>configure({ headers: {} })</code> removes the common headers.
+- A per-request header replaces the common one with the same name, ignoring case. Headers with a <code>null</code> or <code>undefined</code> value are skipped.
+- Common headers are sent only to the page's own origin and to the origin of <code>baseURL</code>, so a token cannot leak to another site. To send a header elsewhere, pass it in <code>options</code>.
+- <code>file()</code> ignores <code>Content-Type</code>, because the browser has to set it for uploads.
 
 <h3 id="get-and-delete-methods">The <strong>GET</strong> and <strong>DELETE</strong> HTTP methods</h3>
 

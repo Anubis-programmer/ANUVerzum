@@ -93,6 +93,7 @@
     <ul>
         <li><a href="#xhr-internals">XHR internals</a></li>
         <li><a href="#url-resolution">URL resolution and base URL</a></li>
+        <li><a href="#request-headers">Request headers</a></li>
         <li><a href="#http-methods">HTTP method implementations</a></li>
     </ul>
     <li><a href="#utilities">Utilities — <code>src/misc/utils.ts</code></a></li>
@@ -234,7 +235,7 @@ export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, Funct
 export type { ContextValue, ConsumerProps };
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware,
               Store, SelectorFn, CreateSelectorFn };
-export type { ApiSuccessResponse, ApiErrorResponse };
+export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions };
 export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions };
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener };
 ```
@@ -1540,32 +1541,44 @@ const _resolveURL = (url: string): string =>
     /^https?:\/\//.test(url) ? url : `${_baseURL}${url}`;
 ```
 
-The module holds a single `_baseURL` string (module-level, not per-request). `configure({ baseURL })` sets it, stripping any trailing slash. `_resolveURL` prepends `_baseURL` to relative URLs; absolute URLs (starting with `http://` or `https://`) pass through unchanged.
+The module holds a single `_baseURL` string (module-level, not per-request). `configure({ baseURL })` sets it, stripping any trailing slash. `configure()` changes only the fields it is given, like `History.configure()`. `_resolveURL` prepends `_baseURL` to relative URLs; absolute URLs (starting with `http://` or `https://`) pass through unchanged.
 
 `_trimUrlFromSpaces(url)` replaces whitespace characters with `_` before the URL is used — a defensive measure for URLs constructed via template literals.
+
+<h3 id="request-headers">Request headers</h3>
+
+`configure({ headers })` stores common headers in the module-level `_headers`, as an object or a function. Every method also takes a last `options?: ApiRequestOptions` argument with per-request `headers`.
+
+`_collectHeaders(url, defaults, options)` runs after `XHR.open()` for each request and merges three sources in this order: the method's own defaults (`Content-type` for a JSON body), the common headers, the per-request headers. The result is a `Map` keyed by the lowercased name, so a later source replaces an earlier one regardless of case. This matters because `setRequestHeader` called twice with one name joins the values instead of replacing them. `null` and `undefined` values are skipped, so they never override a header.
+
+`_acceptsCommonHeaders(url)` decides whether the common headers apply: the origin of the final URL must equal `window.location.origin` or the origin of a non-empty `_baseURL`. Origins come from `new URL(url, document.baseURI)`, the same resolution XHR uses, so `//other.com/x` or a `baseURL` of `https://api.com` joined with `.other.com/x` counts as foreign. For a foreign origin a `headers` function is not called at all. If the function throws, nothing is sent and the promise rejects with that error.
+
+The check covers the requested URL only. Following redirects is up to the browser and cannot be observed through XHR beforehand.
+
+`file()` removes any `Content-Type` from the merged headers, because the browser must set it together with the multipart boundary.
 
 <h3 id="http-methods">HTTP method implementations</h3>
 
 Each method is implemented as a curried function that returns a Promise:
 
 ```typescript
-get<T>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>>
+get<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
 ```
 Query parameters are URI-encoded and appended as `?key=value&key=value`. Passes through `_resolveURL`.
 
 ```typescript
-post<T>(url: string, data?: unknown): Promise<ApiSuccessResponse<T>>
-put<T>(url: string, data?: unknown):  Promise<ApiSuccessResponse<T>>
+post<T>(url: string, data?: unknown, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
+put<T>(url: string, data?: unknown, options?: ApiRequestOptions):  Promise<ApiSuccessResponse<T>>
 ```
-Both send through the shared `_sendJSON(XHR, data)` helper. Body is `JSON.stringify(data)` with the `Content-type: application/json; charset=utf-8` header. If `data` is `undefined` or `null`, the request is sent without a body and without that header. Other falsy values (`0`, `false`, `''`) are sent as JSON.
+Both send through the shared `_sendJSON(XHR, url, data, options)` helper. Body is `JSON.stringify(data)` with the `Content-type: application/json; charset=utf-8` header. If `data` is `undefined` or `null`, the request is sent without a body and without that header. Other falsy values (`0`, `false`, `''`) are sent as JSON.
 
 ```typescript
-delete<T>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>>
+delete<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
 ```
 Identical to `get` in implementation, uses HTTP `DELETE`.
 
 ```typescript
-file<T>(url: string, files: File | File[], data?: Record<string, any>): Promise<ApiSuccessResponse<T>>
+file<T>(url: string, files: File | File[], data?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
 ```
 Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically. If `files` is missing or an empty array, no request is sent and the promise rejects with an `Error` that also carries `status: 0` and `response: null`, so handlers that destructure `{ status }` keep working.
 
