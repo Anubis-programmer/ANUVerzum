@@ -204,6 +204,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `ApiPostOptions` | Last argument of `ServerAPI.post()`: `ApiRequestOptions` and `{ keepalive? }` |
 | `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `FormatNumberOptions` | Options for `Anu.Intl.formatNumber` — `Intl.NumberFormatOptions` plus an optional `locale` |
+| `FormatDateOptions` | Options for `Anu.Intl.formatDate` — `Intl.DateTimeFormatOptions` plus an optional `locale` |
 | `ParseNumberOptions` | Options for `Anu.Intl.parseNumber` — `{ locale?: string }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |

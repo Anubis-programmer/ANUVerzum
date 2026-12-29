@@ -201,6 +201,9 @@
         <li>
             <a href="#abbreviating-numbers">Abbreviating numbers</a>
         </li>
+        <li>
+            <a href="#formatting-dates">Formatting dates</a>
+        </li>
     </ul>
     <li>
         <a href="#feature-api">Switching features on / off - The Feature API</a>
@@ -2907,6 +2910,23 @@ This currently supports only the <i>Hungarian</i> and the <i>English</i> abbrevi
         ```
 
     - This pair is the recommended foundation for a <code>NumberInput</code> or currency/decimal field: format the value for display, and parse the user's input back — without each component separately re-deriving the locale the Provider already holds.
+
+<h3 id="formatting-dates">Formatting dates</h3>
+
+- Use <code>Anu.Intl.formatDate(value, options?)</code> to show a date in the language of the nearest <code>&lt;Anu.Intl.Provider /&gt;</code>.
+    - The <code>value</code> is a <code>Date</code>, a timestamp in milliseconds or an ISO 8601 string.
+    - The <code>options</code> is an <code>Intl.DateTimeFormatOptions</code> object (<code>dateStyle</code>, <code>timeStyle</code>, <code>timeZone</code>, <code>month</code>, etc.) plus an optional <code>locale</code>, which overrides the Provider. The <code>options</code> of the Provider apply to numbers only.
+    - A date-only string such as <code>'2026-12-29'</code> is always shown as the same day, in every time zone. <code>timeZone</code> has no effect on it.
+    - A string with a time but without an offset (<code>'2026-12-29T10:00'</code>) is read as the local time of the visitor. Send the offset or <code>Z</code> from the server to avoid this.
+    - An invalid value, or a string that is not in ISO 8601 format, is returned as text, without an error.
+
+        ```typescript
+        Anu.Intl.formatDate('2026-12-29', { locale: 'hu', dateStyle: 'long' });    // → "2026. december 29."
+        Anu.Intl.formatDate('2026-12-29', { locale: 'en-US', dateStyle: 'long' }); // → "December 29, 2026"
+        Anu.Intl.formatDate(Date.now(), { dateStyle: 'short', timeStyle: 'medium' }); // log time, in the Provider's language
+        Anu.Intl.formatDate('2026-12-29T02:00:00Z', { locale: 'en-GB', dateStyle: 'short', timeZone: 'America/Los_Angeles' }); // → "28/12/2026"
+        Anu.Intl.formatDate('soon');                                               // → "soon"
+        ```
 
 <br>
 

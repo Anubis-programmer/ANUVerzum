@@ -81,6 +81,7 @@
         <li><a href="#format-message">The <code>formatMessage()</code> utility</a></li>
         <li><a href="#abbreviate-number">The <code>abbreviateNumber()</code> utility</a></li>
         <li><a href="#format-number">The <code>formatNumber()</code> and <code>parseNumber()</code> utilities</a></li>
+        <li><a href="#format-date">The <code>formatDate()</code> utility</a></li>
     </ul>
     <li><a href="#feature-flags">Feature Flags — <code>src/core/components/Feature.ts</code></a></li>
     <li><a href="#anulytics">Analytics — <code>src/core/components/AnulyticsProvider.ts</code></a></li>
@@ -240,7 +241,7 @@ export type { ContextValue, ConsumerProps };
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware,
               Store, SelectorFn, CreateSelectorFn };
 export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions, ApiPostOptions, ApiFileOptions };
-export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions };
+export type { AbbreviateNumberOptions, FormatNumberOptions, FormatDateOptions, ParseNumberOptions };
 export type { HeadProps };
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener };
 ```
@@ -1344,6 +1345,26 @@ const parseNumber  = (text: string, options: ParseNumberOptions = {}): number | 
 **`parseNumber`** is the inverse. Because separator characters are locale-specific, it discovers them at runtime from a known sample via `new Intl.NumberFormat(locale, …).formatToParts(-12345.6)` — extracting the `group`, `decimal`, and `minusSign` parts. The discovery formatter consumes only the `numberingSystem` from the resolved options (per-call, else aggregated) and **forces `useGrouping: true`** for the sample, so a Provider `useGrouping: false` can never hide the group separator from the parser. It then normalizes the input: strips the group sign and all whitespace (JavaScript's `\s` covers the NBSP/NNBSP that several locales group with, e.g. `hu-HU`), converts the locale decimal sign to a dot, keeps only `[0-9.]`, and reapplies the sign detected earlier. Empty / sign-only / non-numeric results return `null`.
 
 > **Build note:** `formatToParts` is typed under the `ES2018.Intl` library, which is included in `tsconfig.json`'s `lib` array. This affects type-checking only — Babel's emitted output is unchanged.
+
+<h3 id="format-date">The <code>formatDate()</code> utility</h3>
+
+```typescript
+export interface FormatDateOptions extends Intl.DateTimeFormatOptions {
+    locale?: string;
+    dateStyle?: 'full' | 'long' | 'medium' | 'short';
+    timeStyle?: 'full' | 'long' | 'medium' | 'short';
+}
+
+const formatDate = (value: Date | number | string, options: FormatDateOptions = {}): string;
+```
+
+Built on `globalThis.Intl.DateTimeFormat`, with the same `resolveLocale(locale)` as `formatNumber`. The Provider's `options` are number-format defaults, so they are not applied to dates. `dateStyle` and `timeStyle` are declared on the interface because the TypeScript libraries below `ES2020` do not know them.
+
+**Parsing.** `parseISODate` accepts only `YYYY-MM-DD`, optionally with `Thh:mm[:ss[.fraction]]` and an offset (`Z`, `+01:00`, or `+0100`, which is normalized because not every engine reads it). `new Date(string)` is not trusted with anything else: engines disagree on other formats, and V8 even reads `'hello 1'` as a date. `isCalendarDate` rejects days that do not exist, such as `2026-02-30`, which some engines roll over to March.
+
+**Date-only strings.** JavaScript reads `2026-12-29` as UTC midnight, so formatting it in a zone west of UTC would show the previous day. A date-only string is therefore always formatted with `timeZone: 'UTC'`, even if `options.timeZone` is given: it names a calendar day, not a point in time. A string with a time but no offset is local time, as in JavaScript.
+
+An invalid value returns `String(value)`. A `DateTimeFormat` error, such as an unknown time zone, is logged and degraded the same way.
 
 <br>
 <hr>
