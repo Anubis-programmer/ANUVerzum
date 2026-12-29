@@ -58,6 +58,7 @@
         <li><a href="#history-observation-api">The public observation API — <code>getCurrentPath</code>, <code>subscribe</code>, <code>matchPath</code>, <code>getConfig</code></a></li>
         <li><a href="#route-link-redirect">Route, Link, Redirect components</a></li>
     </ul>
+    <li><a href="#head">Page title and description — <code>src/core/components/Head.ts</code></a></li>
     <li><a href="#store">State Management — <code>src/store/store.ts</code></a></li>
     <ul>
         <li><a href="#createstore">The <code>createStore()</code> function</a></li>
@@ -152,6 +153,7 @@ src/
 │       ├── PureComponent.ts         ← Component subclass with shallow-compare shouldComponentUpdate
 │       ├── Fragment.ts              ← Wrapper-free child rendering
 │       ├── Context.ts               ← createContext() factory
+│       ├── Head.ts                 ← Page title and description
 │       ├── History.ts               ← Client-side routing
 │       ├── Connector.ts             ← Redux-style store bindings (connect HOC)
 │       ├── Intl.ts                  ← Internationalization
@@ -211,6 +213,7 @@ const Anu = {
     Fragment,
     render,
     Feature,
+    Head,
     History: { ...History, goTo },
     Intl,
     Connector,
@@ -228,7 +231,7 @@ Individual named exports are also provided for tree-shaking friendliness and dir
 // Value exports
 export { Component, Fragment, createElement, createRef, createPortal, createContext, render, goTo };
 export { AnulyticsProvider, trackEvent };
-export { store, ServerAPI, Utils, Connector, Feature, History, Intl };
+export { store, ServerAPI, Utils, Connector, Feature, Head, History, Intl };
 
 // Type-only exports
 export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, FunctionComponent, ElementType };
@@ -237,6 +240,7 @@ export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware,
               Store, SelectorFn, CreateSelectorFn };
 export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions, ApiFileOptions };
 export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions };
+export type { HeadProps };
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener };
 ```
 
@@ -1053,6 +1057,19 @@ For a non-anchor / custom link element, consumers build their own and call the e
 
 **`HistoryRedirect`**
 Renders nothing (`return null`), but fires `historyPush` or `historyReplace` in `componentDidMount`. This makes it a declarative redirect — rendering it causes navigation.
+
+<br>
+<hr>
+
+<h2 id="head">Page title and description — <code>src/core/components/Head.ts</code></h2>
+
+`Head` is a class component that renders `null` and writes `document.title` and `<meta name="description">` from its lifecycles. It does not know about `History`: a route change mounts, updates or unmounts the `Head` of the page, and that is enough for `Link`, `goTo` and back/forward navigation.
+
+Every mounted instance is kept in the module-level `mounted` array in mount order. `applyField` resolves each field separately: the last mounted instance with a non-nullish value wins, so an inner `Head` with only a `title` keeps the `description` of an outer one. An update does not change the position of an instance. `componentDidMount` runs in document order within one commit, so a default `Head` belongs before the page content.
+
+`originals` stores the value a field had before the first write. When no mounted instance sets the field any more, that value is written back, and a tag that did not exist before is removed.
+
+The `meta` tag is looked up by `name`, ignoring case, so a tag sent by the server is updated in place. Values are written through `document.title` and `setAttribute`, never parsed as HTML.
 
 <br>
 <hr>

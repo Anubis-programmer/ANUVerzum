@@ -208,6 +208,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
 | `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
+| `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
 
 #### Library development scripts
 

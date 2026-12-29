@@ -12,6 +12,7 @@ import { PureComponent } from './core/components/PureComponent';
 import { Fragment } from './core/components/Fragment';
 import Connector from './core/components/Connector';
 import Feature from './core/components/Feature';
+import Head from './core/components/Head';
 import History, { goTo } from './core/components/History';
 import Intl from './core/components/Intl';
 import AnulyticsProvider, { trackEvent } from './core/components/AnulyticsProvider';
@@ -35,6 +36,7 @@ const Anu = {
     memo,
     render,
     Feature,
+    Head,
     History: {
         ...History,
         goTo
@@ -54,8 +56,9 @@ export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRe
 export { Component, PureComponent, Fragment, createElement, cloneElement, isValidElement, Children, createRef, createPortal, createContext, lazy, memo, render, goTo };
 export type { LazyOptions } from './core/lazy';
 export { AnulyticsProvider, trackEvent };
-export { store, ServerAPI, Utils, Connector, Feature, History, Intl };
+export { store, ServerAPI, Utils, Connector, Feature, Head, History, Intl };
 export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions } from './core/components/Intl';
+export type { HeadProps } from './core/components/Head';
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener } from './core/components/History';
 
 /* eslint-disable @typescript-eslint/no-namespace, @typescript-eslint/no-empty-object-type */

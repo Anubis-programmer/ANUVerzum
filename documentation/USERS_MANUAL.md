@@ -104,6 +104,9 @@
         </li>
     </ul>
     <li>
+        <a href="#head-component">Setting the page title and description - &lt;Anu.Head /&gt;</a>
+    </li>
+    <li>
         <a href="#server-api">Calling the server asynchronously - The Server API</a>
     </li>
     <ul>
@@ -497,6 +500,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
 | `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
+| `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
 
 #### Library development scripts
 
@@ -1864,6 +1868,31 @@ A component that lives <em>outside</em> a <code>&lt;Anu.History.Route /&gt;</cod
     ```
 
     > In hash mode, a browser back/forward fires both <code>popstate</code> and <code>hashchange</code>, so your listener may run twice for a single navigation. A listener that just calls <code>setState()</code> (like the one above) is unaffected; make side-effecting listeners idempotent (e.g. compare against the path you last handled).
+
+<br>
+
+<h2 id="head-component">Setting the page title and description - <strong><code>&lt;Anu.Head /&gt;</code></strong></h2>
+
+Render <code>&lt;Anu.Head /&gt;</code> anywhere in a page to set the browser tab title and the <code>description</code> meta tag. It adds nothing to the page itself.
+
+```tsx
+const App = () => (
+    <div>
+        <Anu.Head title="Kancsó bolt" description="Kézzel festett kancsók" />
+
+        <Anu.History.Route path="/tulipanos" render={() => (
+            <Anu.Head title="Tulipános kancsó" />
+        )} />
+    </div>
+);
+```
+
+- Both props are optional. If several are mounted, the last mounted one that sets a value wins, separately for each value. On <code>/tulipanos</code> the title changes and the description stays.
+- Put the default <code>&lt;Anu.Head /&gt;</code> before the routes, as above.
+- When it is unmounted, the value of the one that is still mounted comes back, or the original value of the page.
+- A <code>description</code> tag sent by the server is updated, not duplicated.
+- Values are always set as text, never as HTML.
+- It works in the browser only. Crawlers and link previews that do not run JavaScript see what the server sent.
 
 <br>
 
