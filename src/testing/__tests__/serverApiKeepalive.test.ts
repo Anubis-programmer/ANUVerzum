@@ -100,6 +100,40 @@ describe('ServerAPI.post with keepalive', () => {
     });
 });
 
+describe('ServerAPI.post with several keepalive requests', () => {
+    const large = { a: 'a'.repeat(40 * 1024) };
+
+    test('falls back to the XHR while the running ones leave no room', async () => {
+        let finish: (response: unknown) => void = () => {};
+        fetchMock.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+        const first = Anu.ServerAPI.post('/x', large, { keepalive: true });
+        Anu.ServerAPI.post('/x', large, { keepalive: true });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(requests).toHaveLength(1);
+
+        await Anu.ServerAPI.post('/x', { a: 1 }, { keepalive: true });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        finish({ status: 200, text: () => Promise.resolve('') });
+        await first;
+        await Anu.ServerAPI.post('/x', large, { keepalive: true });
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(requests).toHaveLength(1);
+    });
+
+    test('a failed request gives its room back, and it is not sent again', async () => {
+        fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+        await expect(Anu.ServerAPI.post('/x', large, { keepalive: true })).rejects.toMatchObject({
+            reason: 'network'
+        });
+        expect(requests).toHaveLength(0);
+
+        await Anu.ServerAPI.post('/x', large, { keepalive: true });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(requests).toHaveLength(0);
+    });
+});
+
 describe('Anulytics page leave event', () => {
     const leave = () => {
         const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -119,13 +153,12 @@ describe('Anulytics page leave event', () => {
         visibility.mockRestore();
     };
 
-    test('is the only event sent with keepalive, in the common body format', () => {
+    test('is sent with keepalive like the others, in the common body format', () => {
         leave();
-        const [first] = JSON.parse(requests[0].sentArgs![0] as string);
-        const [last] = JSON.parse(fetchMock.mock.calls[0][1].body);
+        const [[first], [last]] = fetchMock.mock.calls.map(([, { body }]) => JSON.parse(body));
 
-        expect(requests).toHaveLength(1);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(requests).toHaveLength(0);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(Object.keys(first)).toEqual(['startDate', 'user', 'initialization']);
         expect(Object.keys(last)).toEqual(['startDate', 'user', 'pageLeave', 'system']);
         expect([last.startDate, last.user]).toEqual([first.startDate, first.user]);

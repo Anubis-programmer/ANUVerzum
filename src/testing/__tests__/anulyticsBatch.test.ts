@@ -50,6 +50,7 @@ describe('Anulytics batches', () => {
         track('b');
         track('c');
         expect(names()).toEqual([['initialization', 'a', 'b']]);
+        expect(postSpy.mock.calls[0][2]).toEqual({ keepalive: true });
     });
 
     test('are sent when the time limit is reached, counted from the first waiting event', () => {
@@ -60,6 +61,7 @@ describe('Anulytics batches', () => {
 
         jest.advanceTimersByTime(100);
         expect(names()).toEqual([['initialization', 'a']]);
+        expect(postSpy.mock.calls[0][2]).toEqual({ keepalive: true });
 
         jest.advanceTimersByTime(10000);
         expect(postSpy).toHaveBeenCalledTimes(1);

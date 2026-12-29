@@ -1666,10 +1666,11 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
     - <code>basename: '/my-app'</code> — a base-path prefix for apps not served from the root (GitHub Pages project sites, reverse-proxy subpaths). The basename is stripped from the URL before <code>path</code> matching and prepended to every <code>&lt;Link&gt;</code> <code>href</code> and <code>goTo</code> target, so your route <code>path</code>s and <code>to</code>s stay written relative to the app root.
     - <code>scroll: true</code> — let the router handle the scroll position:
         - A new page opens at the top, or at the element whose <code>id</code> is in the <code>#fragment</code> (<code>to="/forms#sizes"</code>, also in hash mode).
-        - Back and forward return to the earlier position. If the content loads later, the router waits for it for up to 3 seconds. It also works after a reload.
+        - Back and forward return to the earlier position. If the content loads later, the router waits for it for up to 3 seconds, then scrolls as far as the page allows. It also works after a reload.
         - Navigation with <code>replace</code> keeps the position.
         - If the visitor scrolls, presses a key or clicks meanwhile, the router stops moving the page.
         - It handles the scrolling of the whole page only, not of a scrollable element inside it.
+        - If you call <code>history.pushState</code> yourself, do not copy <code>history.state</code> into the new state: the router keeps the key of the entry there. With <code>history.replaceState</code>, do copy it.
 
     ```typescript
     // Static host served from https://<user>.github.io/<repo>/
@@ -2150,7 +2151,7 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
     Anu.ServerAPI.post('/app/draft-closed', { id }, { keepalive: true });
     ```
 
-    Headers, response and errors work as usual. If the browser does not support it, or the body is over 64 KiB, a normal request is sent, which may be lost when the page closes.
+    Headers, response and errors work as usual. If the browser does not support it, or the body is over 64 KiB together with the <code>keepalive</code> requests still running, a normal request is sent, which may be lost when the page closes.
 
 <h3 id="file-method">The <strong>FILE</strong> HTTP method</h3>
 
@@ -2282,7 +2283,7 @@ Tracked events (user interaction, navigation, state change, page leave) are coll
         - <code>'userAction'</code> is set when <code>Anu.Anulytics.trackEvent()</code> has been used.<br>
         This is the only public API of <strong>Anulytics API</strong>, typically used for tracking user events (events triggered by user interactions).
         - <code>'stateChange'</code> is automatically called when an <strong>action</strong> gets dispatched.
-        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page). It is sent with <code>keepalive</code>, so it is not lost when the page closes.
+        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page). Every batch is sent with <code>keepalive</code>, so it is not lost when the page closes.
 
     - The event object nested under the event key has three properties: <code>eventType</code>, <code>timestamp</code> and <code>properties</code>:
         - The <code>eventType</code> is a string that represents the event fired (e.g.: a <strong>user event</strong> (mouse event, keyboard event, etc.), a <strong>URI</strong> where the user navigated or an <strong>action type</strong> the user dispatched).

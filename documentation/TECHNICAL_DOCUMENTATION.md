@@ -1068,17 +1068,23 @@ A `popstate` is tracked even if the URL is the same, since going back between tw
 
 Off by default; `configure({ scroll: true })` calls `scroll.enable()`. While it is off, the module adds no listener, `history.state` stays `{}` and `history.scrollRestoration` is not touched.
 
-**Entries.** Each history entry carries a random key in `history.state.__anuScrollKey`, and `positions` maps the key to a scroll position. `replace` keeps the key, so it keeps the position. A `scroll` listener updates the position of the current entry continuously, because on a native anchor click Firefox has already scrolled when `popstate` fires. On `pagehide` the positions go to `sessionStorage`, so they survive a reload and a return from another site. `scrollRestoration` is `'manual'` while the module is enabled.
+**Entries.** Each history entry carries a random key in `history.state.__anuScrollKey`, and `positions` maps the key to a scroll position. `replace` keeps the key, so it keeps the position. A `scroll` listener updates the position of the current entry continuously, because on a native anchor click Firefox has already scrolled when `popstate` fires. An entry also gets its position when it gets its key, so a page that was never scrolled has one too. On `pagehide` the positions go to `sessionStorage`, so they survive a reload and a return from another site. `scrollRestoration` is `'manual'` while the module is enabled.
 
 **Moving.** `move(attempt)` runs `attempt` on every animation frame, starting with the next one, by which time a normal render has finished. It ends when:
 
 - the position has held for `SETTLED_FRAMES` (5) frames. One frame is not enough: the old page may still be there and be tall enough, before a shorter loading state replaces it;
-- `TIME_LIMIT` (3000 ms) has passed;
+- `TIME_LIMIT` (3000 ms) has passed. If the page is still too short for the position, it scrolls as far as it can, as the browser would;
 - the visitor acts (`wheel`, `touchmove`, `keydown`, `mousedown`), or the page moves away from the reached position although it is still tall enough, which means someone else scrolled.
 
 `moveToPosition` waits without moving while the page is too short. `moveToFragment` waits at the top until an element with the decoded or the raw `id` exists. Positions are not recorded during a move, so leaving a page before its restoration ends does not overwrite the position to restore. `behavior: 'instant'` keeps a `scroll-behavior: smooth` style from animating the jump.
 
-An entry without a key was not created by the router. In history mode it is left alone (a native anchor jump, or `pushState` called by the application). In hash mode it is an edited fragment, so it counts as a new page.
+An entry without a key was not created by the router. In history mode the page is not moved (a native anchor jump, or `pushState` called by the application). In hash mode it is an edited fragment, so it counts as a new page.
+
+**State changed by the application.** A direct `history.replaceState` can remove the key, and a direct `pushState` creates an entry without one. The two cannot be told apart afterwards, so `savePosition` gives such an entry a new key in both cases; reusing the old key after a `pushState` would overwrite the position of the previous entry. This happens at the next scroll, router navigation or `pagehide`. Limits:
+
+- if the visitor leaves the entry with the back or forward button before any of these, its position is lost;
+- if the application copies `history.state` into its own `pushState`, the two entries share one key and one position;
+- a state that is not a plain object (a string or an array, for example) cannot hold the key. It is left as it is, and the position of that entry is not stored.
 
 <h3 id="route-link-redirect">Route, Link, Redirect components</h3>
 
@@ -1490,13 +1496,13 @@ const AnulyticsState = (() => {
 - `batchInterval` milliseconds have passed since the first waiting event (5000 by default);
 - the page is hidden, because no further event would trigger the sending before it closes.
 
-`flush(keepalive)` empties the queue, leaves out events whose type is no longer tracked, and posts the rest as one array in their original order. The body is always an array, even for one event. It reads `analyticsUrl`, `onSuccess` and `onFail` from the live props of the provider, and the callbacks run once per batch. The singleton exposes:
+`flush()` empties the queue, leaves out events whose type is no longer tracked, and posts the rest as one array in their original order. The body is always an array, even for one event. It reads `analyticsUrl`, `onSuccess` and `onFail` from the live props of the provider, and the callbacks run once per batch. The singleton exposes:
 
 - `isTracked(eventType)` — `true` only if a provider has started, its current `enabled` prop is exactly `true`, the browser is not automated (or `trackBots` is `true`), and `events` is missing or contains the type. It is checked both when an event is queued and when the batch is sent.
 - `start(provider)` — stores the provider, sets `_startDate` (sent as `startDate`, the session identifier) and sends the `initialization` event.
 - `stop(provider?)` — drops the waiting events and forgets the provider. A provider can only stop itself, not another one that has started since.
 - `sendEvent(eventType, event)` — queues one event.
-- `sendPageLeave(event, extra)` — queues the `pageLeave` event with `extra` (`system`) merged at its top level, then flushes the queue with `keepalive`. The queue is flushed even if `pageLeave` itself is not tracked.
+- `sendPageLeave(event, extra)` — queues the `pageLeave` event with `extra` (`system`) merged at its top level, then flushes the queue. The queue is flushed even if `pageLeave` itself is not tracked.
 - `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object. It reads the event type, the target's `id`, `name` and `nodeName`, and the pointer and scroll positions. It never reads `target.value` or `keyCode`, because that would record what the visitor types. `props` is sent unchanged.
 - `trackStateChange(action)` — builds and sends a `stateChange` event (called automatically by the store).
 
@@ -1543,7 +1549,7 @@ AnulyticsState.sendPageLeave(
 );
 ```
 
-A batch sent while the page is hidden goes with `keepalive: true`, so it survives the closing of the page. Other batches use a normal request.
+Every batch goes with `keepalive: true`, so it survives the closing of the page. This matters for a full batch too: a click on a link to another site can be the event that fills it, and the browser would cancel a normal request.
 
 User agent data: prefers `navigator.userAgentData` (modern structured API) with fallback to the legacy `navigator.userAgent` string.
 
@@ -1669,7 +1675,7 @@ put<T>(url: string, data?: unknown, options?: ApiRequestOptions):  Promise<ApiSu
 ```
 Both send through the shared `_sendJSON(XHR, url, body, options)` helper. Body is `JSON.stringify(data)` with the `Content-type: application/json; charset=utf-8` header. If `data` is `undefined` or `null`, the request is sent without a body and without that header. Other falsy values (`0`, `false`, `''`) are sent as JSON.
 
-**`keepalive`.** `post` with `options.keepalive` uses `fetch(url, { keepalive: true })` instead of XHR, because browsers cancel an XHR when the page closes. `fetch` was chosen over `navigator.sendBeacon`, which cannot send headers and so would lose a CSRF token. `_sendKeepAlive` shares `_buildURL`, `_collectHeaders`, `_jsonHeaders` and `_settle` with the XHR path, so the URL, headers, body, response and rejection values are the same. `_canKeepAlive` falls back to XHR when `fetch` or `Request.prototype.keepalive` is missing, or when the body is over 64 KiB, the limit above which browsers reject a keepalive request.
+**`keepalive`.** `post` with `options.keepalive` uses `fetch(url, { keepalive: true })` instead of XHR, because browsers cancel an XHR when the page closes. `fetch` was chosen over `navigator.sendBeacon`, which cannot send headers and so would lose a CSRF token. `_sendKeepAlive` shares `_buildURL`, `_collectHeaders`, `_jsonHeaders` and `_settle` with the XHR path, so the URL, headers, body, response and rejection values are the same. `_canKeepAlive` falls back to XHR when `fetch` or `Request.prototype.keepalive` is missing, or when the body does not fit into 64 KiB. Browsers apply that limit to all running keepalive requests together, so `_keepAliveBytes` counts the bodies of the unfinished ones. A rejected `fetch` is not repeated with XHR, because the limit and a network error look the same, and the server may have received the first request.
 
 ```typescript
 delete<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>

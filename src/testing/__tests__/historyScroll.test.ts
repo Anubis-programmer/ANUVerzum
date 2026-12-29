@@ -240,6 +240,135 @@ describe('History.configure({ scroll: true })', () => {
         expect(window.scrollY).toBe(1800);
     });
 
+    const openNatively = async (href: string) => {
+        const popped = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+        const link = document.createElement('a');
+        link.href = href;
+        document.body.appendChild(link);
+        link.click();
+        await popped;
+    };
+
+    test.each([
+        ['history', '#sizes'],
+        ['hash', '#/other']
+    ] as const)('back returns to the top of a page that was never scrolled in %s mode', async (mode, href) => {
+        History.configure({ mode, scroll: true });
+        await openNatively(href);
+        runFrames();
+        place(1200);
+        await goBack();
+        runFrames();
+
+        expect(window.scrollY).toBe(0);
+    });
+
+    test('back goes as far as it can when the page became shorter', async () => {
+        History.configure({ scroll: true });
+        place(3000);
+        goTo('/one');
+        runFrames();
+        place(300);
+        await goBack();
+        setPageHeight(3550);
+        runFrames(200);
+        expect(window.scrollY).toBe(2950);
+
+        await goBack(1);
+        runFrames();
+        await goBack();
+        runFrames();
+        expect(window.scrollY).toBe(2950);
+    });
+
+    test('the visitor can stop the wait before the page moves as far as it can', async () => {
+        History.configure({ scroll: true });
+        place(3000);
+        goTo('/one');
+        runFrames();
+        await goBack();
+        setPageHeight(2000);
+        runFrames(5);
+        window.dispatchEvent(new Event('wheel'));
+        place(40);
+        runFrames(200);
+
+        expect(window.scrollY).toBe(40);
+    });
+
+    test.each(['history', 'hash'] as const)(
+        'back works after the application replaced the state of the entry in %s mode',
+        async mode => {
+            History.configure({ mode, scroll: true });
+            window.history.replaceState({ filter: 'a' }, '');
+            place(900);
+            goTo('/one');
+            runFrames();
+            place(300);
+            await goBack();
+            runFrames();
+
+            expect(window.scrollY).toBe(900);
+            expect(window.history.state).toMatchObject({ filter: 'a' });
+        }
+    );
+
+    test('an entry pushed by the application has its own position', async () => {
+        History.configure({ scroll: true });
+        place(900);
+        window.history.pushState({ modal: 1 }, '');
+        place(1500);
+        await goBack();
+        runFrames();
+        expect(window.scrollY).toBe(900);
+
+        await goBack(1);
+        runFrames();
+        expect(window.scrollY).toBe(1500);
+    });
+
+    test('replace on an entry pushed by the application does not take over the earlier position', async () => {
+        History.configure({ scroll: true });
+        place(900);
+        window.history.pushState(null, '', '/pushed');
+        goTo('/replaced', true);
+        place(1500);
+        await goBack();
+        runFrames();
+
+        expect(window.scrollY).toBe(900);
+    });
+
+    test('leaving during the restoration keeps the position if the application replaced the state', async () => {
+        History.configure({ scroll: true });
+        place(3000);
+        goTo('/one');
+        runFrames();
+        await goBack();
+        setPageHeight(700);
+        runFrames(5);
+        window.history.replaceState(null, '');
+        goTo('/two');
+        setPageHeight(5000);
+        runFrames();
+        await goBack();
+        runFrames();
+
+        expect(window.scrollY).toBe(3000);
+    });
+
+    test('a state that is not a plain object is left as it is', async () => {
+        History.configure({ scroll: true });
+        place(900);
+        window.history.pushState('modal', '');
+        place(1500);
+        expect(window.history.state).toBe('modal');
+
+        await goBack();
+        runFrames();
+        expect(window.scrollY).toBe(900);
+    });
+
     test('switching it off gives the scroll position back to the browser', async () => {
         window.history.scrollRestoration = 'auto';
         History.configure({ scroll: true });

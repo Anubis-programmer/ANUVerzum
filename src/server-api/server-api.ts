@@ -227,11 +227,15 @@ const _sendJSON = (
 
 const KEEPALIVE_BODY_LIMIT = 64 * 1024;
 
-const _canKeepAlive = (body = ''): boolean =>
+let _keepAliveBytes = 0;
+
+const _sizeOf = (body = ''): number => new Blob([body]).size;
+
+const _canKeepAlive = (body?: string): boolean =>
     typeof window.fetch === 'function' &&
     typeof window.Request === 'function' &&
     'keepalive' in window.Request.prototype &&
-    new Blob([body]).size <= KEEPALIVE_BODY_LIMIT;
+    _keepAliveBytes + _sizeOf(body) <= KEEPALIVE_BODY_LIMIT;
 
 const _sendKeepAlive = <T>(
     url: string,
@@ -253,6 +257,7 @@ const _sendKeepAlive = <T>(
 
     const controller = new AbortController();
     const timeout = _resolveTimeout(options);
+    const size = _sizeOf(body);
     let failure: ApiErrorResponse | null = null;
 
     const cancel = (error: ApiErrorResponse): void => {
@@ -262,6 +267,7 @@ const _sendKeepAlive = <T>(
     const abort = (): void => cancel(_createAbortError());
     const timer = timeout > 0 ? setTimeout(() => cancel(_createTimeoutError()), timeout) : null;
     const release = (): void => {
+        _keepAliveBytes -= size;
         signal?.removeEventListener('abort', abort);
 
         if (timer !== null) {
@@ -270,6 +276,8 @@ const _sendKeepAlive = <T>(
     };
 
     signal?.addEventListener('abort', abort);
+
+    _keepAliveBytes += size;
 
     window
         .fetch(url, { method: 'POST', headers, body, signal: controller.signal, keepalive: true })

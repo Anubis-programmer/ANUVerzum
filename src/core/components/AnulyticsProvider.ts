@@ -108,7 +108,7 @@ const AnulyticsState = (() => {
         return queue;
     };
 
-    const flush = (keepalive = false): void => {
+    const flush = (): void => {
         const events = takeQueue().filter(({ eventType }) => isTracked(eventType));
 
         if (!_provider || events.length === 0) {
@@ -120,7 +120,7 @@ const AnulyticsState = (() => {
         ServerAPI.post(
             analyticsUrl,
             events.map(({ body }) => body),
-            { keepalive }
+            { keepalive: true }
         )
             .then(({ response }) => onSuccess(response))
             .catch(({ status }) => onFail(status));
@@ -149,12 +149,10 @@ const AnulyticsState = (() => {
 
         const { batchSize = DEFAULT_BATCH_SIZE, batchInterval = DEFAULT_BATCH_INTERVAL } = _provider.props;
 
-        if (document.visibilityState === 'hidden') {
-            flush(true);
-        } else if (_queue.length >= batchSize) {
+        if (document.visibilityState === 'hidden' || _queue.length >= batchSize) {
             flush();
         } else if (_timer === null) {
-            _timer = setTimeout(() => flush(), batchInterval);
+            _timer = setTimeout(flush, batchInterval);
         }
     };
 
@@ -181,7 +179,7 @@ const AnulyticsState = (() => {
         flush,
         sendPageLeave: (event: Record<string, any>, extra: Record<string, any>): void => {
             enqueue(EventTypes.PAGE_LEAVE, event, extra);
-            flush(true);
+            flush();
         },
         trackEvent: (
             {

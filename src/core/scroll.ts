@@ -32,13 +32,37 @@ const canReach = ({ left, top }: Position): boolean => {
 
 const scrollToPosition = (position: Position): void => window.scrollTo({ ...position, behavior: 'instant' });
 
-const savePosition = (): void => {
-    if (!stopMoving) {
-        positions[currentKey] = readPosition();
+const readEntryKey = (): string | null => {
+    const key = window.history.state?.[ENTRY_KEY];
+
+    return typeof key === 'string' ? key : null;
+};
+
+const canHoldKey = (state: unknown): boolean =>
+    !isNotNullish(state) || Object.prototype.toString.call(state) === '[object Object]';
+
+const markEntry = (position = readPosition()): void => {
+    const { state } = window.history;
+    currentKey = createKey();
+
+    if (canHoldKey(state)) {
+        window.history.replaceState({ ...state, [ENTRY_KEY]: currentKey }, '');
+        positions[currentKey] = position;
     }
 };
 
-const move = (attempt: Attempt): void => {
+const savePosition = (): void => {
+    const position = stopMoving ? positions[currentKey] : readPosition();
+    const key = readEntryKey();
+
+    if (key === null) {
+        markEntry(position);
+    } else if (key === currentKey) {
+        positions[currentKey] = position;
+    }
+};
+
+const move = (attempt: Attempt, onTimeLimit?: () => void): void => {
     stopMoving?.();
 
     const startedAt = Date.now();
@@ -56,9 +80,14 @@ const move = (attempt: Attempt): void => {
     };
     const step = (): void => {
         const result = attempt();
+        const isOverTime = Date.now() - startedAt >= TIME_LIMIT;
         settledFrames = result === 'settled' ? settledFrames + 1 : 0;
 
-        if (result === 'interrupted' || settledFrames >= SETTLED_FRAMES || Date.now() - startedAt >= TIME_LIMIT) {
+        if (result === 'waiting' && isOverTime) {
+            onTimeLimit?.();
+        }
+
+        if (result === 'interrupted' || settledFrames >= SETTLED_FRAMES || isOverTime) {
             finish();
         } else {
             frame = requestAnimationFrame(step);
@@ -94,7 +123,7 @@ const moveToPosition = (position: Position): void => {
         wasThere = true;
 
         return 'settled';
-    });
+    }, () => scrollToPosition(position));
 };
 
 const decodeFragment = (fragment: string): string => {
@@ -141,17 +170,6 @@ const moveToNewPage = (fragment: string): void => {
     } else {
         moveToPosition({ left: 0, top: 0 });
     }
-};
-
-const readEntryKey = (): string | null => {
-    const key = window.history.state?.[ENTRY_KEY];
-
-    return typeof key === 'string' ? key : null;
-};
-
-const markEntry = (): void => {
-    currentKey = createKey();
-    window.history.replaceState({ ...window.history.state, [ENTRY_KEY]: currentKey }, '');
 };
 
 const loadPositions = (): void => {
@@ -216,6 +234,10 @@ const disable = (): void => {
 const createEntryState = (replace?: boolean): Record<string, string> => {
     if (!isEnabled) {
         return {};
+    }
+
+    if (replace) {
+        savePosition();
     }
 
     return { [ENTRY_KEY]: replace ? currentKey : createKey() };
