@@ -239,7 +239,7 @@ export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, Funct
 export type { ContextValue, ConsumerProps };
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware,
               Store, SelectorFn, CreateSelectorFn };
-export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions, ApiFileOptions };
+export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions, ApiPostOptions, ApiFileOptions };
 export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions };
 export type { HeadProps };
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener };
@@ -1474,6 +1474,8 @@ AnulyticsState.sendEvent(
 );
 ```
 
+`send` passes `keepalive: true` to `ServerAPI.post` for `pageLeave` only, so the event survives the closing of the page. The body is built in the same place as for every other event.
+
 User agent data: prefers `navigator.userAgentData` (modern structured API) with fallback to the legacy `navigator.userAgent` string.
 
 When `visibilityState` returns to `'visible'`, the component calls `this.setState()` to trigger a re-render.
@@ -1588,10 +1590,12 @@ get<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): 
 Query parameters are URI-encoded and appended by `_buildURL`.
 
 ```typescript
-post<T>(url: string, data?: unknown, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
+post<T>(url: string, data?: unknown, options?: ApiPostOptions): Promise<ApiSuccessResponse<T>>
 put<T>(url: string, data?: unknown, options?: ApiRequestOptions):  Promise<ApiSuccessResponse<T>>
 ```
-Both send through the shared `_sendJSON(XHR, url, data, options)` helper. Body is `JSON.stringify(data)` with the `Content-type: application/json; charset=utf-8` header. If `data` is `undefined` or `null`, the request is sent without a body and without that header. Other falsy values (`0`, `false`, `''`) are sent as JSON.
+Both send through the shared `_sendJSON(XHR, url, body, options)` helper. Body is `JSON.stringify(data)` with the `Content-type: application/json; charset=utf-8` header. If `data` is `undefined` or `null`, the request is sent without a body and without that header. Other falsy values (`0`, `false`, `''`) are sent as JSON.
+
+**`keepalive`.** `post` with `options.keepalive` uses `fetch(url, { keepalive: true })` instead of XHR, because browsers cancel an XHR when the page closes. `fetch` was chosen over `navigator.sendBeacon`, which cannot send headers and so would lose a CSRF token. `_sendKeepAlive` shares `_buildURL`, `_collectHeaders`, `_jsonHeaders` and `_settle` with the XHR path, so the URL, headers, body, response and rejection values are the same. `_canKeepAlive` falls back to XHR when `fetch` or `Request.prototype.keepalive` is missing, or when the body is over 64 KiB, the limit above which browsers reject a keepalive request.
 
 ```typescript
 delete<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>

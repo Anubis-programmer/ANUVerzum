@@ -80,7 +80,11 @@ const AnulyticsState = (() => {
 
         const { analyticsUrl, userData, onSuccess, onFail } = _provider.props;
 
-        ServerAPI.post(analyticsUrl, { startDate: _startDate, user: userData || {}, [eventType]: event, ...extra })
+        ServerAPI.post(
+            analyticsUrl,
+            { startDate: _startDate, user: userData || {}, [eventType]: event, ...extra },
+            { keepalive: eventType === EventTypes.PAGE_LEAVE }
+        )
             .then(({ response }) => onSuccess(response))
             .catch(({ status }) => onFail(status));
     };

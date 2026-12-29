@@ -495,6 +495,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers? }` |
 | `ApiHeaders` | Request headers object; `null` and `undefined` values are skipped |
 | `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers?, signal? }` |
+| `ApiPostOptions` | Last argument of `ServerAPI.post()`: `ApiRequestOptions` and `{ keepalive? }` |
 | `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
@@ -2101,6 +2102,14 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
         .catch(({ status }) => { /* status is number */ });
     ```
 
+- The last argument of <code>post()</code> also accepts <code>keepalive: true</code>. The browser then finishes the request even if the page is closed meanwhile. Use it for small, last-minute messages:
+
+    ```typescript
+    Anu.ServerAPI.post('/app/draft-closed', { id }, { keepalive: true });
+    ```
+
+    Headers, response and errors work as usual. If the browser does not support it, or the body is over 64 KiB, a normal request is sent, which may be lost when the page closes.
+
 <h3 id="file-method">The <strong>FILE</strong> HTTP method</h3>
 
 - The <code>Anu.ServerAPI.file()</code> performs a POST HTTP method and encodes one or more files to send them to the server.
@@ -2225,7 +2234,7 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         - <code>'userAction'</code> is set when <code>Anu.Anulytics.trackEvent()</code> has been used.<br>
         This is the only public API of <strong>Anulytics API</strong>, typically used for tracking user events (events triggered by user interactions).
         - <code>'stateChange'</code> is automatically called when an <strong>action</strong> gets dispatched.
-        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page).
+        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page). It is sent with <code>keepalive</code>, so it is not lost when the page closes.
 
     - The event object nested under the event key has three properties: <code>eventType</code>, <code>timestamp</code> and <code>properties</code>:
         - The <code>eventType</code> is a string that represents the event fired (e.g.: a <strong>user event</strong> (mouse event, keyboard event, etc.), a <strong>URI</strong> where the user navigated or an <strong>action type</strong> the user dispatched).

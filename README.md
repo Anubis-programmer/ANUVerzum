@@ -201,6 +201,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers? }` |
 | `ApiHeaders` | Request headers object; `null` and `undefined` values are skipped |
 | `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers?, signal? }` |
+| `ApiPostOptions` | Last argument of `ServerAPI.post()`: `ApiRequestOptions` and `{ keepalive? }` |
 | `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `FormatNumberOptions` | Options for `Anu.Intl.formatNumber` — `Intl.NumberFormatOptions` plus an optional `locale` |
 | `ParseNumberOptions` | Options for `Anu.Intl.parseNumber` — `{ locale?: string }` |

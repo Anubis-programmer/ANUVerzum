@@ -9,6 +9,7 @@ export type ApiErrorResponse<T = any> = Error & { status: number; response: T | 
 
 export type ApiHeaders = Record<string, string | null | undefined>;
 export type ApiRequestOptions = { headers?: ApiHeaders; signal?: AbortSignal };
+export type ApiPostOptions = ApiRequestOptions & { keepalive?: boolean };
 export type ApiFileOptions = ApiRequestOptions & { onProgress?: (fraction: number) => void };
 export type ApiConfig = { baseURL?: string; headers?: ApiHeaders | (() => ApiHeaders) };
 
@@ -35,11 +36,26 @@ const _createError = (message: string, status = 0, response: any = null): ApiErr
 const _createAbortError = (): ApiErrorResponse =>
     Object.assign(_createError('The request was aborted.'), { name: 'AbortError' });
 
+const _settle = <T>(
+    status: number,
+    body: string,
+    successHandler: SuccessHandler<T>,
+    errorHandler: ErrorHandler
+): void => {
+    if (status >= 200 && status < 300) {
+        successHandler({ status, response: _parseBody<T>(body) });
+    } else {
+        errorHandler(_createError(`The request failed with status ${status}.`, status, _parseBody(body)));
+    }
+};
+
+const _createNetworkError = (): ApiErrorResponse => _createError('The request failed: no response was received.');
+
 const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): XMLHttpRequest => {
     const XHR = new XMLHttpRequest();
 
     XHR.onerror = () => {
-        errorHandler(_createError('The request failed: no response was received.'));
+        errorHandler(_createNetworkError());
     };
     XHR.ontimeout = () => {
         errorHandler(_createError('The request timed out.'));
@@ -48,13 +64,7 @@ const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandle
         errorHandler(_createAbortError());
     };
     XHR.onload = () => {
-        const { status, response } = XHR;
-
-        if (status >= 200 && status < 300) {
-            successHandler({ status, response: _parseBody<T>(response) });
-        } else {
-            errorHandler(_createError(`The request failed with status ${status}.`, status, _parseBody(response)));
-        }
+        _settle(XHR.status, XHR.response, successHandler, errorHandler);
     };
 
     return XHR;
@@ -159,22 +169,68 @@ const _serverGetAPI =
         _send(XHR, options);
     };
 
-const _sendJSON = (XHR: XMLHttpRequest, url: string, data: unknown, options: ApiRequestOptions): void => {
-    const hasData = isNotNullish(data);
-    const defaults: ApiHeaders = hasData ? { 'Content-type': 'application/json; charset=utf-8' } : {};
+const _toJSON = (data: unknown): string | undefined => (isNotNullish(data) ? JSON.stringify(data) : undefined);
 
-    _setHeaders(XHR, _collectHeaders(url, defaults, options));
+const _jsonHeaders = (body: string | undefined): ApiHeaders =>
+    isNotNullish(body) ? { 'Content-type': 'application/json; charset=utf-8' } : {};
 
-    _send(XHR, options, hasData ? JSON.stringify(data) : undefined);
+const _sendJSON = (
+    XHR: XMLHttpRequest,
+    url: string,
+    body: string | undefined,
+    options: ApiRequestOptions
+): void => {
+    _setHeaders(XHR, _collectHeaders(url, _jsonHeaders(body), options));
+    _send(XHR, options, body);
+};
+
+const KEEPALIVE_BODY_LIMIT = 64 * 1024;
+
+const _canKeepAlive = (body = ''): boolean =>
+    typeof window.fetch === 'function' &&
+    typeof window.Request === 'function' &&
+    'keepalive' in window.Request.prototype &&
+    new Blob([body]).size <= KEEPALIVE_BODY_LIMIT;
+
+const _sendKeepAlive = <T>(
+    url: string,
+    body: string | undefined,
+    options: ApiRequestOptions,
+    successHandler: SuccessHandler<T>,
+    errorHandler: ErrorHandler
+): void => {
+    const { signal } = options;
+    const headers: Record<string, string> = {};
+
+    _collectHeaders(url, _jsonHeaders(body), options).forEach(([name, value]) => {
+        headers[name] = value;
+    });
+
+    if (signal?.aborted) {
+        throw _createAbortError();
+    }
+
+    window
+        .fetch(url, { method: 'POST', headers, body, signal, keepalive: true })
+        .then(response => response.text().then(text => _settle(response.status, text, successHandler, errorHandler)))
+        .catch(() => errorHandler(signal?.aborted ? _createAbortError() : _createNetworkError()));
 };
 
 const _serverPostAPI =
-    (url: string, data: unknown, options: ApiRequestOptions = {}) =>
+    (url: string, data: unknown, options: ApiPostOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
-        const XHR = _setXHR<T>(successHandler, errorHandler);
         const requestURL = _buildURL(url);
+        const body = _toJSON(data);
+
+        if (options.keepalive && _canKeepAlive(body)) {
+            _sendKeepAlive(requestURL, body, options, successHandler, errorHandler);
+
+            return;
+        }
+
+        const XHR = _setXHR<T>(successHandler, errorHandler);
         XHR.open('POST', requestURL, true);
-        _sendJSON(XHR, requestURL, data, options);
+        _sendJSON(XHR, requestURL, body, options);
     };
 
 const _serverPutAPI =
@@ -183,7 +239,7 @@ const _serverPutAPI =
         const XHR = _setXHR<T>(successHandler, errorHandler);
         const requestURL = _buildURL(url);
         XHR.open('PUT', requestURL, true);
-        _sendJSON(XHR, requestURL, data, options);
+        _sendJSON(XHR, requestURL, _toJSON(data), options);
     };
 
 const _serverDeleteAPI =
@@ -259,7 +315,7 @@ const ServerAPI = {
     post: <T = any>(
         url: string,
         data?: unknown,
-        options?: ApiRequestOptions
+        options?: ApiPostOptions
     ): Promise<ApiSuccessResponse<T>> =>
         new Promise(_serverPostAPI(url, data, options)),
     put: <T = any>(
