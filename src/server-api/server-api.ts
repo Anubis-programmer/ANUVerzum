@@ -50,7 +50,23 @@ const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandle
     return XHR;
 };
 
-const _trimUrlFromSpaces = (url: string): string => `${url.replace(/\s/g, '_')}`;
+const _buildURL = (url: string, params: Record<string, any> = {}): string => {
+    const [urlWithoutFragment] = _resolveURL(url).split('#');
+    const encodedURL = urlWithoutFragment.replace(/\s/g, encodeURIComponent);
+    const query = Object.keys(params)
+        .map(key => `${encodeURIComponent(key)}=${encodeURIComponent(params[key])}`)
+        .join('&');
+
+    if (!query) {
+        return encodedURL;
+    }
+
+    if (!encodedURL.includes('?')) {
+        return `${encodedURL}?${query}`;
+    }
+
+    return /[?&]$/.test(encodedURL) ? `${encodedURL}${query}` : `${encodedURL}&${query}`;
+};
 
 const _originOf = (url: string): string => new URL(url, document.baseURI).origin;
 
@@ -94,20 +110,12 @@ const _setHeaders = (XHR: XMLHttpRequest, headers: Map<string, [string, string]>
 };
 
 const _serverGetAPI =
-    (url: string, params: Record<string, any> = {}, options: ApiRequestOptions = {}) =>
+    (url: string, params?: Record<string, any>, options: ApiRequestOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
         const XHR = _setXHR<T>(successHandler, errorHandler);
-        let urlWithParams = _trimUrlFromSpaces(url);
-        const urlParamKeys = Object.keys(params);
-
-        if (urlParamKeys.length > 0) {
-            urlParamKeys.forEach((key, index) => {
-                urlWithParams += index === 0 ? `?${encodeURIComponent(key)}=${encodeURIComponent(params[key])}` : `&${encodeURIComponent(key)}=${encodeURIComponent(params[key])}`;
-            });
-        }
-
-        XHR.open('GET', urlWithParams, true);
-        _setHeaders(XHR, _collectHeaders(urlWithParams, {}, options));
+        const requestURL = _buildURL(url, params);
+        XHR.open('GET', requestURL, true);
+        _setHeaders(XHR, _collectHeaders(requestURL, {}, options));
         XHR.send();
     };
 
@@ -128,33 +136,27 @@ const _serverPostAPI =
     (url: string, data: unknown, options: ApiRequestOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
         const XHR = _setXHR<T>(successHandler, errorHandler);
-        XHR.open('POST', url, true);
-        _sendJSON(XHR, url, data, options);
+        const requestURL = _buildURL(url);
+        XHR.open('POST', requestURL, true);
+        _sendJSON(XHR, requestURL, data, options);
     };
 
 const _serverPutAPI =
     (url: string, data: unknown, options: ApiRequestOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
         const XHR = _setXHR<T>(successHandler, errorHandler);
-        XHR.open('PUT', url, true);
-        _sendJSON(XHR, url, data, options);
+        const requestURL = _buildURL(url);
+        XHR.open('PUT', requestURL, true);
+        _sendJSON(XHR, requestURL, data, options);
     };
 
 const _serverDeleteAPI =
-    (url: string, params: Record<string, any> = {}, options: ApiRequestOptions = {}) =>
+    (url: string, params?: Record<string, any>, options: ApiRequestOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
         const XHR = _setXHR<T>(successHandler, errorHandler);
-        let urlWithParams = _trimUrlFromSpaces(url);
-        const urlParamKeys = Object.keys(params);
-
-        if (urlParamKeys.length > 0) {
-            urlParamKeys.forEach((key, index) => {
-                urlWithParams += index === 0 ? `?${encodeURIComponent(key)}=${encodeURIComponent(params[key])}` : `&${encodeURIComponent(key)}=${encodeURIComponent(params[key])}`;
-            });
-        }
-
-        XHR.open('DELETE', urlWithParams, true);
-        _setHeaders(XHR, _collectHeaders(urlWithParams, {}, options));
+        const requestURL = _buildURL(url, params);
+        XHR.open('DELETE', requestURL, true);
+        _setHeaders(XHR, _collectHeaders(requestURL, {}, options));
         XHR.send();
     };
 
@@ -173,9 +175,10 @@ const _serverFileAPI =
         }
 
         const XHR = _setXHR<T>(successHandler, errorHandler);
-        XHR.open('POST', url, true);
+        const requestURL = _buildURL(url);
+        XHR.open('POST', requestURL, true);
 
-        const headers = _collectHeaders(url, {}, options);
+        const headers = _collectHeaders(requestURL, {}, options);
         headers.delete('content-type');
         _setHeaders(XHR, headers);
 
@@ -205,32 +208,32 @@ const ServerAPI = {
         params?: Record<string, any>,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverGetAPI(_resolveURL(url), params, options)),
+        new Promise(_serverGetAPI(url, params, options)),
     post: <T = any>(
         url: string,
         data?: unknown,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverPostAPI(_resolveURL(url), data, options)),
+        new Promise(_serverPostAPI(url, data, options)),
     put: <T = any>(
         url: string,
         data?: unknown,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverPutAPI(_resolveURL(url), data, options)),
+        new Promise(_serverPutAPI(url, data, options)),
     delete: <T = any>(
         url: string,
         params?: Record<string, any>,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverDeleteAPI(_resolveURL(url), params, options)),
+        new Promise(_serverDeleteAPI(url, params, options)),
     file: <T = any>(
         url: string,
         files: File | File[],
         data?: Record<string, any>,
         options?: ApiRequestOptions
     ): Promise<ApiSuccessResponse<T>> =>
-        new Promise(_serverFileAPI(_resolveURL(url), files, data, options))
+        new Promise(_serverFileAPI(url, files, data, options))
 };
 
 export default ServerAPI;

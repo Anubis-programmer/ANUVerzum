@@ -1543,7 +1543,12 @@ const _resolveURL = (url: string): string =>
 
 The module holds a single `_baseURL` string (module-level, not per-request). `configure({ baseURL })` sets it, stripping any trailing slash. `configure()` changes only the fields it is given, like `History.configure()`. `_resolveURL` prepends `_baseURL` to relative URLs; absolute URLs (starting with `http://` or `https://`) pass through unchanged.
 
-`_trimUrlFromSpaces(url)` replaces whitespace characters with `_` before the URL is used — a defensive measure for URLs constructed via template literals.
+`_buildURL(url, params?)` is the single URL builder of all five methods. It calls `_resolveURL`, then:
+- drops the `#fragment`, which is never part of an HTTP request and would otherwise end up in the middle of the query;
+- percent-encodes whitespace only (a space becomes `%20`), so an already encoded URL is not encoded twice;
+- appends the URI-encoded `params` with `?`, or with `&` when the URL already has a query string (no separator is added after a trailing `?` or `&`).
+
+It runs inside the promise executor, so a value that cannot be encoded rejects the promise instead of throwing synchronously. The origin check for common headers uses the same built URL.
 
 <h3 id="request-headers">Request headers</h3>
 
@@ -1564,7 +1569,7 @@ Each method is implemented as a curried function that returns a Promise:
 ```typescript
 get<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
 ```
-Query parameters are URI-encoded and appended as `?key=value&key=value`. Passes through `_resolveURL`.
+Query parameters are URI-encoded and appended by `_buildURL`.
 
 ```typescript
 post<T>(url: string, data?: unknown, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>

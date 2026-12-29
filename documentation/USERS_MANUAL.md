@@ -1986,7 +1986,9 @@ Anu.ServerAPI.file('/upload', file, undefined, { headers: { 'X-Request-Id': id }
 They are faster than the <strong>POST</strong> or <strong>PUT</strong> HTTP methods but lack the security as well.
 - Can take a <code>url</code> (string)
   - <strong>MUST ALWAYS START WITH "<code>/app</code>"!</strong>
-  - If it contains <strong>whitespace</strong> characters, those will be replaced with <code>_</code>.
+  - Spaces are encoded as <code>%20</code>, the same way in all five methods. Already encoded parts are not encoded again.
+  - A fragment (<code>#...</code>) is not sent to the server.
+  - It may already contain a query string. In this case <code>params</code> are appended with <code>&amp;</code>.
 - Can also take an optional <code>params</code> (object) argument
 - Returns a <code>Promise</code> object.
 You can send params within the URL <strong>AND/OR</strong> as URI query parameters, e.g.:
