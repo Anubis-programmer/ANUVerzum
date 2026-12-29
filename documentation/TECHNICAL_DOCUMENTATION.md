@@ -57,6 +57,7 @@
         <li><a href="#route-param-registry">The current-match registry — <code>getRouteParams</code></a></li>
         <li><a href="#history-observation-api">The public observation API — <code>getCurrentPath</code>, <code>subscribe</code>, <code>matchPath</code>, <code>getConfig</code></a></li>
         <li><a href="#navigation-tracking">Navigation tracking</a></li>
+        <li><a href="#scroll-handling">Scroll handling — <code>src/core/scroll.ts</code></a></li>
         <li><a href="#route-link-redirect">Route, Link, Redirect components</a></li>
     </ul>
     <li><a href="#head">Page title and description — <code>src/core/components/Head.ts</code></a></li>
@@ -148,6 +149,7 @@ src/
 │   ├── elements.ts                  ← Virtual DOM types and createElement()
 │   ├── reconciler.ts                ← Fiber engine, render(), scheduleUpdate()
 │   ├── domUtils.ts                  ← Real DOM creation and property diffing
+│   ├── scroll.ts                    ← Scroll position handling for the router (opt-in)
 │   ├── lazy.ts                      ← lazy() async component loader (code-splitting)
 │   ├── memo.ts                      ← memo() function-component render bail-out
 │   └── components/
@@ -954,12 +956,12 @@ ANUVerzum implements client-side routing using the browser's History API (`pushS
 ```typescript
 type RouterMode = 'history' | 'hash';
 
-const config: RouterConfig = { mode: 'history', basename: '' };
+const config: RouterConfig = { mode: 'history', basename: '', scroll: false };
 
-const configure = (options: { mode?: RouterMode; basename?: string }): void;
+const configure = (options: Partial<RouterConfig>): void;
 ```
 
-`Anu.History.configure({ mode, basename })` mutates a module-level `config` singleton (call it once at app startup, before the first render). Both options are independent and compose:
+`Anu.History.configure({ mode, basename, scroll })` mutates a module-level `config` singleton (call it once at app startup, before the first render). Both options are independent and compose:
 
 - **`mode`** — `'history'` (default) navigates via `pushState`/`replaceState` over `location.pathname`; `'hash'` navigates over `location.hash` (`#/foo`) so the app works on a static host (e.g. GitHub Pages) where a hard refresh or shared deep link would otherwise 404 at the server.
 - **`basename`** — a base-path prefix for apps not served from the domain root (e.g. `/<repo>` on GitHub Pages project sites). It is normalized (leading slash forced, trailing slash stripped, `/` treated as empty), then **stripped** from the read location before matching and **prepended** to every generated `href` / navigation target.
@@ -1056,11 +1058,27 @@ Every route change reaches Anulytics through `trackLocation`, which reports `get
 `lastHref` holds the last URL seen, and decides what is not a new navigation:
 
 - A `hashchange` with an unchanged URL is skipped, because the `popstate` of the same navigation has already been tracked. In hash mode browsers fire both.
-- In history mode, a URL that differs only in its fragment is skipped: it is a jump to an anchor on the same page, not a route change.
+- In history mode, a URL that differs only in its fragment is skipped: it is a jump to an anchor on the same page, not a route change. A repeated click on the same anchor does not change the URL at all, but the browser gives the entry a `null` state, which tells it apart from the entries of the router.
 
 A `popstate` is tracked even if the URL is the same, since going back between two entries with the same URL is a navigation. If the application calls `history.pushState` or `replaceState` directly, `lastHref` does not follow it, so the next anchor jump may be reported as a navigation.
 
 `trackRouteChange` cuts everything from the first `?` or `#`, so the query string is never sent. The path is the one the browser reports after the navigation: relative to `basename` and percent-encoded.
+
+<h3 id="scroll-handling">Scroll handling — <code>src/core/scroll.ts</code></h3>
+
+Off by default; `configure({ scroll: true })` calls `scroll.enable()`. While it is off, the module adds no listener, `history.state` stays `{}` and `history.scrollRestoration` is not touched.
+
+**Entries.** Each history entry carries a random key in `history.state.__anuScrollKey`, and `positions` maps the key to a scroll position. `replace` keeps the key, so it keeps the position. A `scroll` listener updates the position of the current entry continuously, because on a native anchor click Firefox has already scrolled when `popstate` fires. On `pagehide` the positions go to `sessionStorage`, so they survive a reload and a return from another site. `scrollRestoration` is `'manual'` while the module is enabled.
+
+**Moving.** `move(attempt)` runs `attempt` on every animation frame, starting with the next one, by which time a normal render has finished. It ends when:
+
+- the position has held for `SETTLED_FRAMES` (5) frames. One frame is not enough: the old page may still be there and be tall enough, before a shorter loading state replaces it;
+- `TIME_LIMIT` (3000 ms) has passed;
+- the visitor acts (`wheel`, `touchmove`, `keydown`, `mousedown`), or the page moves away from the reached position although it is still tall enough, which means someone else scrolled.
+
+`moveToPosition` waits without moving while the page is too short. `moveToFragment` waits at the top until an element with the decoded or the raw `id` exists. Positions are not recorded during a move, so leaving a page before its restoration ends does not overwrite the position to restore. `behavior: 'instant'` keeps a `scroll-behavior: smooth` style from animating the jump.
+
+An entry without a key was not created by the router. In history mode it is left alone (a native anchor jump, or `pushState` called by the application). In hash mode it is an edited fragment, so it counts as a new page.
 
 <h3 id="route-link-redirect">Route, Link, Redirect components</h3>
 

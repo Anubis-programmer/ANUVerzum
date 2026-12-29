@@ -506,7 +506,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
-| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
+| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string; scroll: boolean }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
 | `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
 | `AnulyticsEventType` | Event types for the `events` prop of `Anu.Anulytics.Provider`: `'initialization' \| 'navigation' \| 'userAction' \| 'stateChange' \| 'pageLeave'` |
@@ -1661,9 +1661,15 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
 
 <h3 id="router-configuration">Configuring the router (hash mode &amp; basename)</h3>
 
-- By default the router uses the <strong>History API</strong> (real paths via <code>pushState</code>) and assumes the app is mounted at the domain root. Call <code>Anu.History.configure(...)</code> <strong>once at app startup, before your first render</strong>, to change either:
+- By default the router uses the <strong>History API</strong> (real paths via <code>pushState</code>) and assumes the app is mounted at the domain root. Call <code>Anu.History.configure(...)</code> <strong>once at app startup, before your first render</strong>, to change any of these:
     - <code>mode: 'hash'</code> — navigate over the URL fragment (<code>#/foo</code>) instead of the path. Use this on a <strong>static host</strong> (e.g. GitHub Pages) where opening a deep link or hard-refreshing a real path would 404 at the server — the fragment is client-only, so the server only ever sees <code>index.html</code>.
     - <code>basename: '/my-app'</code> — a base-path prefix for apps not served from the root (GitHub Pages project sites, reverse-proxy subpaths). The basename is stripped from the URL before <code>path</code> matching and prepended to every <code>&lt;Link&gt;</code> <code>href</code> and <code>goTo</code> target, so your route <code>path</code>s and <code>to</code>s stay written relative to the app root.
+    - <code>scroll: true</code> — let the router handle the scroll position:
+        - A new page opens at the top, or at the element whose <code>id</code> is in the <code>#fragment</code> (<code>to="/forms#sizes"</code>, also in hash mode).
+        - Back and forward return to the earlier position. If the content loads later, the router waits for it for up to 3 seconds. It also works after a reload.
+        - Navigation with <code>replace</code> keeps the position.
+        - If the visitor scrolls, presses a key or clicks meanwhile, the router stops moving the page.
+        - It handles the scrolling of the whole page only, not of a scrollable element inside it.
 
     ```typescript
     // Static host served from https://<user>.github.io/<repo>/
@@ -1678,7 +1684,7 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
 
     A query string does not affect route matching in either mode. In hash mode it is part of the fragment (<code>#/users?page=2</code>), so read it from <code>window.location.hash</code>; in history mode from <code>window.location.search</code>.
 
-    Both options default to backward-compatible values (<code>mode: 'history'</code>, no basename), so existing apps need no change.
+    All options default to backward-compatible values (<code>mode: 'history'</code>, no basename, no scroll handling), so existing apps need no change.
 
 <h3 id="linking-and-routing">Linking and routing</h3>
 

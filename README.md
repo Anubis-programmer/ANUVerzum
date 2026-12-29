@@ -209,7 +209,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `ParseNumberOptions` | Options for `Anu.Intl.parseNumber` — `{ locale?: string }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
-| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
+| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string; scroll: boolean }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
 | `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
 | `AnulyticsEventType` | Event types for the `events` prop of `Anu.Anulytics.Provider`: `'initialization' \| 'navigation' \| 'userAction' \| 'stateChange' \| 'pageLeave'` |

@@ -3,6 +3,7 @@ import { Component } from './Component';
 import { trackRouteChange } from './AnulyticsProvider';
 import { AnuElement, Props, ComponentConstructor, FunctionComponent } from '../elements';
 import { isNotNullish } from '../../misc/utils';
+import scroll from '../scroll';
 
 export interface RouteMatch {
     path: string | null;
@@ -54,9 +55,10 @@ export type RouterMode = 'history' | 'hash';
 export interface RouterConfig {
     mode: RouterMode;
     basename: string;
+    scroll: boolean;
 }
 
-const config: RouterConfig = { mode: 'history', basename: '' };
+const config: RouterConfig = { mode: 'history', basename: '', scroll: false };
 
 const normalizeBasename = (basename: string): string => {
     if (!basename || basename === '/') {
@@ -68,13 +70,25 @@ const normalizeBasename = (basename: string): string => {
     return prefixed.endsWith('/') ? prefixed.slice(0, -1) : prefixed;
 };
 
-const configure = (options: { mode?: RouterMode; basename?: string }): void => {
+const getFragment = (): string => window.location.href.split('#')[config.mode === 'hash' ? 2 : 1] || '';
+
+const configure = (options: Partial<RouterConfig>): void => {
     if (isNotNullish(options.mode)) {
         config.mode = options.mode;
     }
 
     if (isNotNullish(options.basename)) {
         config.basename = normalizeBasename(options.basename);
+    }
+
+    if (isNotNullish(options.scroll)) {
+        config.scroll = options.scroll;
+
+        if (options.scroll) {
+            scroll.enable(getFragment());
+        } else {
+            scroll.disable();
+        }
     }
 };
 
@@ -173,8 +187,15 @@ const withoutFragment = (href: string): string => href.split('#')[0];
 const handleBrowserNavigation = ({ type }: Event): void => {
     const { href } = window.location;
     const isAlreadyTracked = type === 'hashchange' && href === lastHref;
+    const isRepeatedAnchor = href === lastHref && href.includes('#') && window.history.state === null;
     const isAnchorJump =
-        config.mode === 'history' && href !== lastHref && withoutFragment(href) === withoutFragment(lastHref);
+        config.mode === 'history' &&
+        withoutFragment(href) === withoutFragment(lastHref) &&
+        (href !== lastHref || isRepeatedAnchor);
+
+    if (type === 'popstate') {
+        scroll.enterExistingEntry(config.mode === 'hash', getFragment());
+    }
 
     if (isAlreadyTracked || isAnchorJump) {
         lastHref = href;
@@ -195,9 +216,11 @@ const navigate = (to: string, replace?: boolean): void => {
         const href = buildHref(to);
 
         if (replace) {
-            history.replaceState({}, '', href);
+            history.replaceState(scroll.createEntryState(replace), '', href);
         } else {
-            history.pushState({}, '', href);
+            scroll.leaveEntry();
+            history.pushState(scroll.createEntryState(), '', href);
+            scroll.enterNewEntry(getFragment());
         }
 
         trackLocation();
@@ -483,6 +506,8 @@ export const __testing = {
         listeners.clear();
         config.mode = 'history';
         config.basename = '';
+        config.scroll = false;
+        scroll.disable();
 
         if (typeof window !== 'undefined') {
             lastHref = window.location.href;

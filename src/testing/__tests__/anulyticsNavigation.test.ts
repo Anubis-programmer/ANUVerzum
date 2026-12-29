@@ -126,6 +126,15 @@ describe('Anulytics navigation events', () => {
         expect(paths()).toEqual(['/page']);
     });
 
+    test('a repeated click on the same anchor is not a navigation either', () => {
+        start();
+        goTo('/page#section');
+        window.history.replaceState(null, '', '/page#section');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+
+        expect(paths()).toEqual(['/page']);
+    });
+
     test.each<['history' | 'hash']>([['history'], ['hash']])('the query and the fragment are not sent in %s mode', async mode => {
         History.configure({ mode });
         start();
