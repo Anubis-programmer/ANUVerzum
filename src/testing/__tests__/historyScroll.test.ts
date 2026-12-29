@@ -369,6 +369,33 @@ describe('History.configure({ scroll: true })', () => {
         expect(window.scrollY).toBe(900);
     });
 
+    test.each(['', 'auto'])('scroll anchoring is off only during a move, when it was "%s" before', async anchor => {
+        const { style } = document.documentElement;
+        const inline: Record<string, string> = { 'overflow-anchor': anchor };
+        const readAnchor = () => inline['overflow-anchor'];
+        spies.push(
+            jest.spyOn(style, 'getPropertyValue').mockImplementation(name => inline[name] || ''),
+            jest.spyOn(style, 'setProperty').mockImplementation((name, value) => void (inline[name] = value || ''))
+        );
+        History.configure({ scroll: true });
+        place(3000);
+        goTo('/one');
+        expect(readAnchor()).toBe('none');
+        runFrames();
+        expect(readAnchor()).toBe(anchor);
+
+        await goBack();
+        expect(readAnchor()).toBe('none');
+        goTo('/two');
+        expect(readAnchor()).toBe('none');
+        window.dispatchEvent(new Event('wheel'));
+        expect(readAnchor()).toBe(anchor);
+
+        goTo('/three');
+        History.configure({ scroll: false });
+        expect(readAnchor()).toBe(anchor);
+    });
+
     test('switching it off gives the scroll position back to the browser', async () => {
         window.history.scrollRestoration = 'auto';
         History.configure({ scroll: true });

@@ -1078,6 +1078,8 @@ Off by default; `configure({ scroll: true })` calls `scroll.enable()`. While it 
 
 `moveToPosition` waits without moving while the page is too short. `moveToFragment` waits at the top until an element with the decoded or the raw `id` exists. Positions are not recorded during a move, so leaving a page before its restoration ends does not overwrite the position to restore. `behavior: 'instant'` keeps a `scroll-behavior: smooth` style from animating the jump.
 
+During a move, `overflow-anchor: none` is set on the root element, and `stop()` puts the earlier inline value back. Otherwise, when the content is replaced after the position was reached, the scroll anchoring of the browser shifts the page, and the move would take that for the scrolling of someone else and stop. jsdom has no layout and does not know this property, so the tests only check that it is set and put back; the effect was verified in Chrome and Firefox.
+
 An entry without a key was not created by the router. In history mode the page is not moved (a native anchor jump, or `pushState` called by the application). In hash mode it is an edited fragment, so it counts as a new page.
 
 **State changed by the application.** A direct `history.replaceState` can remove the key, and a direct `pushState` creates an entry without one. The two cannot be told apart afterwards, so `savePosition` gives such an entry a new key in both cases; reusing the old key after a `pushState` would overwrite the position of the previous entry. This happens at the next scroll, router navigation or `pagehide`. Limits:
@@ -1540,7 +1542,7 @@ AnulyticsState.sendPageLeave(
     { eventType: url, timestamp: new Date().getTime(), properties: {} },
     {
         system: {
-            referrer: document.referrer || null,
+            referrer: document.referrer.split(/[?#]/)[0] || null,
             innerWidth: window.innerWidth,
             isMobileAppInstalled: _isInstalled(),
             userAgentData: ua
@@ -1548,6 +1550,8 @@ AnulyticsState.sendPageLeave(
     }
 );
 ```
+
+The query string and the fragment are cut from the referrer, because they can contain personal data or a token. A page of the same site is usually passed on by the browser with its full query string.
 
 Every batch goes with `keepalive: true`, so it survives the closing of the page. This matters for a full batch too: a click on a link to another site can be the event that fills it, and the browser would cancel a normal request.
 

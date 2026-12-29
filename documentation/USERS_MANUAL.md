@@ -2283,7 +2283,7 @@ Tracked events (user interaction, navigation, state change, page leave) are coll
         - <code>'userAction'</code> is set when <code>Anu.Anulytics.trackEvent()</code> has been used.<br>
         This is the only public API of <strong>Anulytics API</strong>, typically used for tracking user events (events triggered by user interactions).
         - <code>'stateChange'</code> is automatically called when an <strong>action</strong> gets dispatched.
-        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page). Every batch is sent with <code>keepalive</code>, so it is not lost when the page closes.
+        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page). Its <code>referrer</code> never contains a query string or a <code>#fragment</code>. Every batch is sent with <code>keepalive</code>, so it is not lost when the page closes.
 
     - The event object nested under the event key has three properties: <code>eventType</code>, <code>timestamp</code> and <code>properties</code>:
         - The <code>eventType</code> is a string that represents the event fired (e.g.: a <strong>user event</strong> (mouse event, keyboard event, etc.), a <strong>URI</strong> where the user navigated or an <strong>action type</strong> the user dispatched).

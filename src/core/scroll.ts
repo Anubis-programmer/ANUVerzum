@@ -68,8 +68,12 @@ const move = (attempt: Attempt, onTimeLimit?: () => void): void => {
     const startedAt = Date.now();
     let settledFrames = 0;
     let frame = 0;
+    const { style } = document.documentElement;
+    const previousAnchor = style.getPropertyValue('overflow-anchor');
+    style.setProperty('overflow-anchor', 'none');
 
     const stop = (): void => {
+        style.setProperty('overflow-anchor', previousAnchor);
         cancelAnimationFrame(frame);
         VISITOR_EVENTS.forEach(type => window.removeEventListener(type, finish, true));
         stopMoving = null;

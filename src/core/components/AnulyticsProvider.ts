@@ -327,7 +327,7 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
                 },
                 {
                     system: {
-                        referrer: document.referrer || null,
+                        referrer: document.referrer.split(/[?#]/)[0] || null,
                         innerWidth: window.innerWidth,
                         isMobileAppInstalled: _isInstalled(),
                         userAgentData: ua

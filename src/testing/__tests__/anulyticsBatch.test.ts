@@ -113,6 +113,20 @@ describe('Anulytics batches', () => {
         expect(postSpy.mock.calls[0][2]).toEqual({ keepalive: true });
     });
 
+    test.each([
+        ['https://other.example/path?token=secret#part', 'https://other.example/path'],
+        ['https://other.example/path#part?x=1', 'https://other.example/path'],
+        ['https://other.example/', 'https://other.example/'],
+        ['', null]
+    ])('contain the referrer "%s" as %s', (referrer, sent) => {
+        const referrerSpy = jest.spyOn(document, 'referrer', 'get').mockReturnValue(referrer);
+        render(provider({ events: ['pageLeave'] }));
+        hide();
+        referrerSpy.mockRestore();
+
+        expect(postSpy.mock.calls[0][1][0].system.referrer).toBe(sent);
+    });
+
     test('are sent on hiding even if pageLeave is not tracked', () => {
         render(provider({ events: ['userAction'] }));
         track('a');
