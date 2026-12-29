@@ -86,6 +86,18 @@ const getRawLocation = (): string => {
     return window.location.pathname;
 };
 
+const decodeSegment = (segment: string): string => {
+    try {
+        return decodeURIComponent(segment);
+    } catch {
+        return segment;
+    }
+};
+
+const normalizeSegment = (segment: string): string => encodeURIComponent(decodeSegment(segment));
+
+const normalizePath = (path: string): string => path.split('/').map(normalizeSegment).join('/');
+
 const stripBasename = (pathname: string): string => {
     const { basename } = config;
 
@@ -93,12 +105,15 @@ const stripBasename = (pathname: string): string => {
         return pathname;
     }
 
-    if (pathname === basename) {
+    const normalizedPathname = normalizePath(pathname);
+    const normalizedBasename = normalizePath(basename);
+
+    if (normalizedPathname === normalizedBasename) {
         return '/';
     }
 
-    if (pathname.startsWith(`${basename}/`)) {
-        return pathname.slice(basename.length);
+    if (normalizedPathname.startsWith(`${normalizedBasename}/`)) {
+        return `/${pathname.split('/').slice(basename.split('/').length).join('/')}`;
     }
 
     return pathname;
@@ -225,7 +240,7 @@ const compilePath = (path: string, exact: boolean): CompiledPath => {
             keys.push(segment.slice(1, optional ? -1 : undefined));
             body += optional ? '(?:/([^/]+))?' : '/([^/]+)';
         } else {
-            body += `/${segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
+            body += `/${normalizeSegment(segment).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
         }
     }
 
@@ -247,18 +262,18 @@ const matchPath = (pathname: string, options: { exact?: boolean; path?: string }
     }
 
     const { regex, keys } = compilePath(path, exact);
-    const match = regex.exec(pathname);
+    const match = regex.exec(normalizePath(pathname));
 
     if (!match) {
         return null;
     }
 
-    const url = match[0];
+    const url = match[0] === '/' ? '/' : pathname.split('/').slice(0, match[0].split('/').length).join('/');
     const params: Record<string, string> = {};
 
     keys.forEach((key, index) => {
         if (isNotNullish(match[index + 1])) {
-            params[key] = match[index + 1];
+            params[key] = match[index + 1].split('/').map(decodeSegment).join('/');
         }
     });
 

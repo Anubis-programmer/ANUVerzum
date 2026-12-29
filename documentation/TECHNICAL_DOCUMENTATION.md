@@ -1006,7 +1006,15 @@ const matchPath = (
 - A root pattern (`/`, no segments) compiles to `^/?$` (exact) or `^/` (matches anything).
 - The suffix is `/?$` when `exact`, otherwise the **segment-boundary lookahead** `(?=/|$)`. This is the key change from the old literal-prefix matcher: a non-exact `/users` still matches `/users/42` but no longer matches `/usersxyz`.
 
-`matchPath` runs the compiled regex against `pathname`, then zips `keys` against the regex capture groups (skipping groups that did not participate, e.g. an absent optional or empty splat) to build `params`. If `path` is absent the route always matches (`{ path: null, url: pathname, isExact: true, params: {} }`). The returned `RouteMatch` — `{ path, url, isExact, params }` — is passed to the `component` (`createElement(component, { match })`) or `render({ match })` prop. `isExact` is `pathname === url`.
+`matchPath` runs the compiled regex against the normalized `pathname`, then zips `keys` against the regex capture groups (skipping groups that did not participate, e.g. an absent optional or empty splat) to build `params`. If `path` is absent the route always matches (`{ path: null, url: pathname, isExact: true, params: {} }`). The returned `RouteMatch` — `{ path, url, isExact, params }` — is passed to the `component` (`createElement(component, { match })`) or `render({ match })` prop. `isExact` is `pathname === url`.
+
+**Encoding.** The browser reports the path percent-encoded, but a route may be written as `/forma/kancsó` or `/forma/kancs%C3%B3`. `normalizeSegment` decodes a segment and encodes it again, so every spelling of the same segment becomes the same text. `compilePath` applies it to the literal segments, and `normalizePath` applies it to every segment of the path before the regex runs. This order matters:
+
+- The path is split into segments before decoding, so an encoded slash (`%2F`) stays part of its parameter and never creates a segment.
+- `decodeSegment` returns the raw text if `decodeURIComponent` throws, so a malformed value such as `%E0%A4%A` arrives unchanged.
+- Captures come from the normalized path and are decoded once: `%2541` gives `%41`, not `A`.
+
+A splat is decoded segment by segment and joined with `/`, so an encoded slash inside it can no longer be told apart. `match.url` is cut from the original `pathname`, so it stays encoded and can be used as a link target. `getCurrentPath()` also returns the encoded path. `stripBasename` compares normalized values, so `basename` may contain accented characters too.
 
 <h3 id="route-param-registry">The current-match registry — <code>getRouteParams</code></h3>
 

@@ -1746,6 +1746,8 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
 
 <h3 id="route-params-and-switch">Dynamic params and the <code>&lt;Anu.History.Switch /&gt;</code></h3>
 
+- Parameters are <strong>decoded</strong>: on <code>/forma/kancs%C3%B3</code> the route <code>/forma/:nev</code> gives <code>'kancsó'</code>. Do not call <code>decodeURIComponent()</code> on them again, because it throws on a value such as <code>'100%'</code>. A malformed value is returned as it is in the URL.
+- A route can contain accented characters and spaces: <code>path="/forma/kancsó"</code>. When you build a link from a value that may contain <code>/</code>, <code>?</code>, <code>#</code> or <code>%</code>, encode it: <code>to={`/forma/${encodeURIComponent(nev)}`}</code>.
 - A route reads its captured parameters from <code>match.params</code>. Each <code>:name</code> in the <code>path</code> becomes a key; a trailing <code>*</code> splat is stored under <code>'*'</code>:
 
     ```typescript
@@ -1842,7 +1844,7 @@ There are two ways to read a matched route's parameters. Use <code>match.params<
 
 A component that lives <em>outside</em> a <code>&lt;Anu.History.Route /&gt;</code> / <code>&lt;Anu.History.Switch /&gt;</code> — a navigation menu marking the active page, a breadcrumb, a tab strip — often needs to know the current route and re-render when navigation happens. Don't read <code>window.location</code> yourself (it doesn't know your <code>mode</code>/<code>basename</code> configuration), and don't listen for <code>popstate</code> yourself (in-app navigation uses <code>pushState</code>, which fires no <code>popstate</code> — a listener would appear to work in hash mode and silently fail in history mode). Use the router's own API instead:
 
-- **`Anu.History.getCurrentPath()`** — the current path exactly as route patterns see it: basename-stripped, and read from the fragment in hash mode (e.g. <code>'/users/42'</code>). It never contains the query string.
+- **`Anu.History.getCurrentPath()`** — the current path exactly as route patterns see it: basename-stripped, and read from the fragment in hash mode (e.g. <code>'/users/42'</code>). It never contains the query string. It is percent-encoded, as in the browser (<code>'/forma/kancs%C3%B3'</code>), so use <code>matchPath()</code> instead of comparing it with an accented text.
 - **`Anu.History.subscribe(listener)`** — calls <code>listener(path)</code> on <em>every</em> route change: <code>Link</code> clicks, <code>goTo()</code>, <code>Redirect</code>, browser back/forward and manual hash edits. Returns an <strong>unsubscribe</strong> function — always call it when your component unmounts.
 - **`Anu.History.matchPath(path, options?)`** — matches a route pattern against the <em>current</em> location using the router's own matcher (same <code>:param</code> / <code>:param?</code> / <code>*</code> / <code>exact</code> semantics as <code>Route</code>); returns the <code>RouteMatch</code> (<code>{ path, url, isExact, params }</code>) or <code>null</code>.
 - **`Anu.History.getConfig()`** — a read-only snapshot of the router configuration (<code>{ mode, basename }</code>).
