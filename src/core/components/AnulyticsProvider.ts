@@ -23,6 +23,32 @@ type UserActionEvent = {
     };
 };
 
+type TrackedActions = Record<string, string[]>;
+
+const hasOwn = (value: unknown, key: string): value is Record<string, any> =>
+    typeof value === 'object' && value !== null && Object.prototype.hasOwnProperty.call(value, key);
+
+const readField = (action: Record<string, any>, path: string): unknown =>
+    path.split('.').reduce<unknown>((value, key) => (hasOwn(value, key) ? value[key] : undefined), action);
+
+const pickTrackedFields = (
+    action: Record<string, any>,
+    trackedActions: TrackedActions
+): Record<string, unknown> | null => {
+    const paths = hasOwn(trackedActions, action.type) ? trackedActions[action.type] : [];
+    const picked: Record<string, unknown> = {};
+
+    paths.forEach((path: string) => {
+        const value = readField(action, path);
+
+        if (value !== undefined) {
+            picked[path] = value;
+        }
+    });
+
+    return Object.keys(picked).length > 0 ? picked : null;
+};
+
 const AnulyticsState = (() => {
     const startDate = new Date().getTime();
     let _anulyticsInstanceExist = false;
@@ -30,6 +56,7 @@ const AnulyticsState = (() => {
     let _onSuccess: (response: any) => void = () => {};
     let _onFail: (status: number) => void = () => {};
     let _user: Record<string, any> = {};
+    let _trackedActions: TrackedActions = {};
 
     const send = (event: Record<string, any>, extra?: Record<string, any>): void => {
         ServerAPI.post(_analyticsUrl, { startDate, user: _user, ...event, ...(extra || {}) })
@@ -49,6 +76,9 @@ const AnulyticsState = (() => {
         },
         setUser: (user: Record<string, any> | null | undefined): void => {
             _user = user || {};
+        },
+        setTrackedActions: (trackedActions?: TrackedActions): void => {
+            _trackedActions = trackedActions || {};
         },
         getStartDate: (): number => startDate,
         sendEvent: (key: string, val: Record<string, any>, extra?: Record<string, any>): void => {
@@ -91,20 +121,16 @@ const AnulyticsState = (() => {
                 }
             });
         },
-        trackStateChange: (
-            prevState: Record<string, any>,
-            action: Record<string, any>,
-            nextState: Record<string, any>
-        ): void => {
+        trackStateChange: (action: Record<string, any>): void => {
+            const trackedFields = pickTrackedFields(action, _trackedActions);
+
             send({
                 [EventTypes.STATE_CHANGE]: {
-                    eventType: action['type'],
+                    eventType: action.type,
                     timestamp: new Date().getTime(),
                     properties: {
                         url: window.location.pathname,
-                        prevState,
-                        action,
-                        nextState
+                        ...(trackedFields ? { action: trackedFields } : {})
                     }
                 }
             });
@@ -138,13 +164,9 @@ export const trackEvent = (event: UserActionEvent, props?: unknown): void => {
     }
 };
 
-export const trackStateChange = (
-    prevState: Record<string, any>,
-    action: Record<string, any>,
-    nextState: Record<string, any>
-): void => {
+export const trackStateChange = (action: Record<string, any>): void => {
     if (AnulyticsState.getAnulyticsInstanceExist()) {
-        AnulyticsState.trackStateChange(prevState, action, nextState);
+        AnulyticsState.trackStateChange(action);
     }
 };
 
@@ -165,6 +187,7 @@ export interface AnulyticsProviderProps extends Props {
     userData?: Record<string, any>;
     onSuccess: (response: any) => void;
     onFail: (status: number) => void;
+    trackedActions?: Record<string, string[]>;
 }
 
 class AnulyticsProvider extends Component<AnulyticsProviderProps> {
@@ -174,9 +197,10 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
     }
 
     componentDidMount(): void {
-        const { analyticsUrl, userData, onSuccess, onFail } = this.props;
+        const { analyticsUrl, userData, onSuccess, onFail, trackedActions } = this.props;
         AnulyticsState.setConfig(analyticsUrl, onSuccess, onFail);
         AnulyticsState.setUser(userData || null);
+        AnulyticsState.setTrackedActions(trackedActions);
         AnulyticsState.setAnulyticsInstanceExist(true);
 
         AnulyticsState.sendEvent(EventTypes.INITIALIZATION, {
@@ -188,6 +212,10 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
         document.addEventListener('visibilitychange', this.handleVisibilityChange, {
             passive: true
         });
+    }
+
+    componentDidUpdate(): void {
+        AnulyticsState.setTrackedActions(this.props.trackedActions);
     }
 
     componentWillUnmount(): void {

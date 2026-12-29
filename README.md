@@ -226,6 +226,27 @@ npm run test:coverage   # Run Jest and generate a coverage report
 <br>
 <hr>
 
+<h2 id="analytics-privacy">Analytics and privacy</h2>
+
+While `Anu.Anulytics.Provider` is mounted, every dispatched action sends an event with the action type, the time and the path. No action data is sent unless you list it in `trackedActions`, and the store state is never sent:
+
+```jsx
+<Anu.Anulytics.Provider
+    analyticsUrl="/analytics"
+    onSuccess={handleSuccess}
+    onFail={handleFail}
+    trackedActions={{ 'form/select': ['formId', 'payload.patternId'] }}
+>
+    <App />
+</Anu.Anulytics.Provider>
+```
+
+The key is the action type, the value is a list of fields of the action. A dot reads a nested field.
+
+**Breaking change:** earlier versions sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`).
+
+<hr>
+
 <h2 id="testing">Testing</h2>
 
 ANUVerzum ships a built-in testing library — **Anu Testing Library (ATL)** — importable as `anu-verzum/testing`. It mirrors the philosophy of Testing Library: query the DOM the way a user would (by role, text, label), fire events, and assert on real output — no component internals, no custom matchers.

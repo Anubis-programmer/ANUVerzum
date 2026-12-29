@@ -2145,13 +2145,31 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
 
 - This component configures the analytics endpoint and sends each tracked event to the server as an individual HTTP POST request. It accepts any number of children (typically your app root).
 - Every event — initialization, navigation, user action, state change, or page leave — is sent immediately when it occurs.
-- It takes 4 properties:
+- It takes 5 properties:
     - <code>analyticsUrl</code>, which is a string that represents the URL of the server you want to send the data you collected.
     - <code>userData</code> is an object of data about the user.
     Make sure that you ask for permissions from the end-users and build the <code>userData</code> object accordingly in order to stay GDPR-compliant.
     Always ask permission from the end-user, highlighting the types of data you wish to use.
     - <code>onSuccess</code> callback is a custom callback function that will be fired when data transmission ended successfully.
     - <code>onFail</code> callback is a custom callback function that will be fired when data transmission failed.
+    - <code>trackedActions</code> (optional) lists the action fields to send when an action is dispatched. The key is the action type, the value is a list of fields of the action. A dot reads a nested field.
+    Without it, only the action type, the time and the path are sent. The store state is never sent.
+    List a field only if it holds no personal data, or if the user agreed to it. A listed object is sent with everything in it.
+
+        ```typescript
+        <Anu.Anulytics.Provider
+            analyticsUrl={analyticsUrl}
+            onSuccess={handleSuccess}
+            onFail={handleFail}
+            trackedActions={{ 'form/select': ['formId', 'payload.patternId'] }}
+        >
+            <Your_Site_Goes_Here />
+        </Anu.Anulytics.Provider>
+
+        // dispatch({ type: 'form/select', formId: 7, payload: { patternId: 3, note: 'private' } }) sends:
+        // properties: { url: '/shop', action: { formId: 7, 'payload.patternId': 3 } }
+        ```
+
 
         ```typescript
         declare const analyticsUrl: string;
@@ -2238,21 +2256,18 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
             };
             ```
     
-    - The <code>StateChangeProperties</code> type can have four properties: <code>url</code>, <code>prevState</code>, <code>action</code> and <code>nextState</code>:
-        - The <code>url</code> is the URL of the page that contains the DOM element with the given event handler tracked.
-        - The <code>prevState</code> is the global state object before the action was performed.
-        - The <code>action</code> is the dispatched action.
-        - The <code>nextState</code> is the global state object after the action was performed.
+    - The <code>StateChangeProperties</code> type can have two properties: <code>url</code> and <code>action</code>:
+        - The <code>url</code> is the path of the page where the action was dispatched.
+        - The <code>action</code> holds the fields listed in <code>trackedActions</code>, with the listed names as keys. It is missing if no field is listed for the action type or none of them exists.
+        - The state of the store is <strong>never</strong> sent.
 
             ```typescript
             type StateChangeProperties = {
                 url: string;
-                prevState: Record<string, unknown>;
-                action: Record<string, unknown>;
-                nextState: Record<string, unknown>;
+                action?: Record<string, unknown>;
             };
             ```
-    
+
     - The <code>User</code> type is an object of the developer choice.
     If not provided, an empty object will be passed.
 

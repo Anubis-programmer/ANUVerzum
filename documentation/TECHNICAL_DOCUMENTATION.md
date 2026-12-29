@@ -1093,7 +1093,7 @@ The store maintains three pieces of private state:
 - `_currentState` — the current state value.
 - `_subscribers` — an array of listener functions called after every dispatch.
 
-**The core dispatch** validates the action (must be a plain object with a `type` string), runs it through the reducer, and calls every subscriber. It also calls `trackStateChange` from `AnulyticsProvider` to automatically record every state mutation as an analytics event.
+**The core dispatch** validates the action (must be a plain object with a `type` string), runs it through the reducer, and calls every subscriber. It also calls `trackStateChange` from `AnulyticsProvider` to automatically record every dispatched action type as an analytics event.
 
 **Middleware wiring:** If a `middleware` argument is provided, the store replaces `store.dispatch` with `middleware({ dispatch, getState })(_coreDispatch)`. The `dispatch` reference passed into the middleware always delegates to the final `store.dispatch`, which means middleware can call each other through the chain.
 
@@ -1167,7 +1167,7 @@ export interface CreateSelectorFn {
 
 <h3 id="analytics-integration">Analytics integration</h3>
 
-The store is wired to Anulytics at the `_coreDispatch` level. After every successful dispatch, `trackStateChange(prevState, action, nextState)` is called automatically. This means every action dispatched through the store is recorded as a `stateChange` analytics event with no additional code in the consumer application — as long as `AnulyticsProvider` is mounted.
+The store is wired to Anulytics at the `_coreDispatch` level. After every successful dispatch, `trackStateChange(action)` is called automatically, so every action dispatched through the store is recorded as a `stateChange` analytics event as long as `AnulyticsProvider` is mounted. The store passes only the action, never its state, and Anulytics sends only the fields listed in `trackedActions`.
 
 <br>
 <hr>
@@ -1418,6 +1418,7 @@ const AnulyticsState = (() => {
     let _onSuccess: (response: any) => void = () => {};
     let _onFail: (status: number) => void = () => {};
     let _user: Record<string, any> = {};
+    let _trackedActions: TrackedActions = {};
 
     const send = (event: Record<string, any>, extra?: Record<string, any>): void => {
         ServerAPI.post(_analyticsUrl, { startDate, user: _user, ...event, ...(extra || {}) })
@@ -1425,7 +1426,7 @@ const AnulyticsState = (() => {
             .catch(({ status }) => _onFail(status));
     };
 
-    return { setConfig, setUser, getStartDate, sendEvent, trackEvent, trackStateChange, ... };
+    return { setConfig, setUser, setTrackedActions, getStartDate, sendEvent, trackEvent, trackStateChange, ... };
 })();
 ```
 
@@ -1433,10 +1434,13 @@ const AnulyticsState = (() => {
 
 - `setConfig(url, onSuccess, onFail)` — stores the endpoint URL and response callbacks, called from `componentDidMount`.
 - `setUser(userData)` — stores user metadata included in every POST.
+- `setTrackedActions(trackedActions)` — stores the allow-list of action fields, called from `componentDidMount` and `componentDidUpdate`, so a changed list applies to the next action.
 - `getStartDate()` — returns the module-load timestamp, used for the `initialization` event.
 - `sendEvent(key, val, extra?)` — fires a POST for a raw event object; `extra` is merged at the top level (used to attach `system` to `pageLeave`).
 - `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object.
-- `trackStateChange(prevState, action, nextState)` — builds and sends a `stateChange` event (called automatically by the store).
+- `trackStateChange(action)` — builds and sends a `stateChange` event (called automatically by the store).
+
+**Privacy of `stateChange` events.** By default an event holds the action type (`eventType`), the time and the path (`properties.url`). `pickTrackedFields` adds `properties.action` only when `trackedActions` lists fields for that action type and at least one of them exists. The keys of that object are the listed paths (`{ 'payload.patternId': 3 }`). `readField` follows own properties only, so a missing field, a `null` parent or an inherited name such as `toString` is left out without an error. The previous and next state never reach this module.
 
 The `_anulyticsInstanceExist` flag gates all public tracking functions — they silently no-op if no `AnulyticsProvider` is mounted. The flag is set to `true` in `componentDidMount` after `setConfig`, guaranteeing `_analyticsUrl` is always populated before any event can be sent.
 
@@ -1517,7 +1521,7 @@ These three functions are exported for use by other modules in the library:
 export const trackEvent = (event: UserActionEvent, props?: unknown): void;
 
 // Called automatically by the store on every dispatch
-export const trackStateChange = (prevState, action, nextState): void;
+export const trackStateChange = (action: Record<string, any>): void;
 
 // Called by historyPush / historyReplace in History.ts
 export const trackRouteChange = (path?: string): void;
