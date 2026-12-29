@@ -2156,7 +2156,7 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
 - This component configures the analytics endpoint and sends each tracked event to the server as an individual HTTP POST request. It accepts any number of children (typically your app root).
 - Every event — initialization, navigation, user action, state change, or page leave — is sent immediately when it occurs.
 - <strong>Tracking is off by default.</strong> Nothing is sent until <code>enabled</code> is <code>true</code>.
-- It takes 7 properties:
+- It takes 8 properties:
     - <code>analyticsUrl</code>, which is a string that represents the URL of the server you want to send the data you collected.
     - <code>enabled</code> (optional, <code>false</code> by default) switches tracking on and off. It can change at any time, for example when the visitor gives or withdraws consent, and the children are not remounted.
     While it is off, events are neither sent nor stored, so nothing is sent afterwards either. Only the value <code>true</code> switches it on. Asking for the consent and storing it is the task of your application.
@@ -2164,6 +2164,8 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
     - <code>userData</code> is an object of data about the user. It can change at any time, e.g. after a login or logout, and the next event contains the new value.
     Make sure that you ask for permissions from the end-users and build the <code>userData</code> object accordingly in order to stay GDPR-compliant.
     Always ask permission from the end-user, highlighting the types of data you wish to use.
+    - <code>trackBots</code> (optional, <code>false</code> by default) switches off the filter for automated browsers. By default no event is sent from a browser driven by a tool such as Selenium, Playwright or Cypress, so tests and robots do not distort the statistics.
+    Set it only in the end-to-end tests of the analytics itself, e.g. <code>trackBots={process.env.E2E === 'true'}</code>. <code>enabled</code> must still be <code>true</code>.
     - <code>onSuccess</code> callback is a custom callback function that will be fired when data transmission ended successfully.
     - <code>onFail</code> callback is a custom callback function that will be fired when data transmission failed.
     - <code>trackedActions</code> (optional) lists the action fields to send when an action is dispatched. The key is the action type, the value is a list of fields of the action. A dot reads a nested field.

@@ -33,6 +33,7 @@ export interface AnulyticsProviderProps extends Props {
     onSuccess: (response: any) => void;
     onFail: (status: number) => void;
     trackedActions?: TrackedActions;
+    trackBots?: boolean;
 }
 
 const hasOwn = (value: unknown, key: string): value is Record<string, any> =>
@@ -59,6 +60,15 @@ const pickTrackedFields = (
     return Object.keys(picked).length > 0 ? picked : null;
 };
 
+const _isBot = (): boolean =>
+    !!(
+        (window as any).phantom ||
+        (window as any)._phantom ||
+        (window as any).__nightmare ||
+        window.navigator.webdriver ||
+        (window as any).Cypress
+    );
+
 const AnulyticsState = (() => {
     let _provider: { props: AnulyticsProviderProps } | null = null;
     let _startDate = 0;
@@ -68,7 +78,11 @@ const AnulyticsState = (() => {
             return false;
         }
 
-        const { events } = _provider.props;
+        const { events, trackBots } = _provider.props;
+
+        if (trackBots !== true && _isBot()) {
+            return false;
+        }
 
         return !events || events.indexOf(eventType) > -1;
     };
@@ -154,14 +168,6 @@ const AnulyticsState = (() => {
     };
 })();
 
-const _isBot: boolean = !!(
-    (window as any).phantom ||
-    (window as any)._phantom ||
-    (window as any).__nightmare ||
-    window.navigator.webdriver ||
-    (window as any).Cypress
-);
-
 const _isInstalled = (): boolean => {
     if ((window.navigator as any).standalone) {
         return true;
@@ -238,7 +244,7 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
     }
 
     handleVisibilityChange(): void {
-        if (_isBot || !AnulyticsState.isTracked(EventTypes.PAGE_LEAVE)) {
+        if (!AnulyticsState.isTracked(EventTypes.PAGE_LEAVE)) {
             return;
         }
 

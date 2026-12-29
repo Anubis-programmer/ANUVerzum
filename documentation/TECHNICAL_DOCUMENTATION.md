@@ -1423,7 +1423,7 @@ const AnulyticsState = (() => {
 
 `send` reads `analyticsUrl`, `userData`, `onSuccess` and `onFail` from the live props of the provider for every event, so a changed prop applies to the next event. The singleton exposes:
 
-- `isTracked(eventType)` — `true` only if a provider has started, its current `enabled` prop is exactly `true`, and `events` is missing or contains the type. `send` checks it for every event, so there is one place that decides whether anything leaves the page.
+- `isTracked(eventType)` — `true` only if a provider has started, its current `enabled` prop is exactly `true`, the browser is not automated (or `trackBots` is `true`), and `events` is missing or contains the type. `send` checks it for every event, so there is one place that decides whether anything leaves the page.
 - `start(provider)` — stores the provider, sets `_startDate` (sent as `startDate`, the session identifier) and sends the `initialization` event.
 - `stop(provider?)` — forgets the provider. A provider can only stop itself, not another one that has started since.
 - `sendEvent(eventType, event, extra?)` — sends one event; `extra` is merged at the top level (used to attach `system` to `pageLeave`).
@@ -1485,16 +1485,17 @@ When `visibilityState` returns to `'visible'`, the component calls `this.setStat
 **Bot detection** checks for telltale global properties set by headless browser frameworks:
 
 ```typescript
-const _isBot: boolean = !!(
-    (window as any).phantom ||
-    (window as any)._phantom ||
-    (window as any).__nightmare ||
-    window.navigator.webdriver ||
-    (window as any).Cypress
-);
+const _isBot = (): boolean =>
+    !!(
+        (window as any).phantom ||
+        (window as any)._phantom ||
+        (window as any).__nightmare ||
+        window.navigator.webdriver ||
+        (window as any).Cypress
+    );
 ```
 
-If `_isBot` is true, `handleVisibilityChange` returns immediately without sending analytics. This prevents automated tests and crawlers from polluting the analytics dataset.
+`isTracked` calls it for every event, so nothing of any type is sent for automated browsers. This prevents automated tests and crawlers from polluting the analytics dataset. The `trackBots` prop of the provider switches the filter off; it exists for end-to-end tests of the analytics itself, and does not replace `enabled` or `events`.
 
 **PWA installation detection** checks whether the app is running in standalone mode — either via the non-standard `navigator.standalone` (iOS Safari) or the standardized `display-mode: standalone` media query:
 
