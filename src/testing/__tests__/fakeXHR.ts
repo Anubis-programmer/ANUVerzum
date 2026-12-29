@@ -4,6 +4,10 @@ export class FakeXHR {
     onload: (() => void) | null = null;
     onerror: (() => void) | null = null;
     ontimeout: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    onloadend: (() => void) | null = null;
+    upload: { onprogress: ((event: Partial<ProgressEvent>) => void) | null } = { onprogress: null };
+    aborted = false;
     status = 0;
     response = '';
     method = '';
@@ -26,14 +30,25 @@ export class FakeXHR {
         this.headers[key] = key in this.headers ? `${this.headers[key]}, ${value}` : value;
     }
 
-    send(...args: unknown[]): void {
-        this.sentArgs = args;
+    send(body?: unknown): void {
+        this.sentArgs = body === undefined ? [] : [body];
+    }
+
+    abort(): void {
+        this.aborted = true;
+        this.onabort?.();
+        this.onloadend?.();
+    }
+
+    progress(loaded: number, total: number, lengthComputable = true): void {
+        this.upload.onprogress?.({ loaded, total, lengthComputable });
     }
 
     respond(status: number, response = ''): void {
         this.status = status;
         this.response = response;
         this.onload!();
+        this.onloadend?.();
     }
 }
 

@@ -114,6 +114,9 @@
             <a href="#request-headers">Setting request headers</a>
         </li>
         <li>
+            <a href="#aborting-requests">Aborting a request</a>
+        </li>
+        <li>
             <a href="#get-and-delete-methods">GET and DELETE HTTP methods</a>
         </li>
         <li>
@@ -485,10 +488,11 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `SelectorFn<TInput, TOutput>` | Selector function signature for `createSelector` |
 | `CreateSelectorFn` | Overloaded interface for `Anu.store.createSelector` — enables full type inference on transformation parameters |
 | `ApiSuccessResponse<T>` | Successful HTTP response `{ status: number; response: T \| null }` |
-| `ApiErrorResponse<T>` | Error HTTP response `{ status: number; response: T \| null }` |
+| `ApiErrorResponse<T>` | Rejection value: an `Error` with `{ status: number; response: T \| null }` |
 | `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers? }` |
 | `ApiHeaders` | Request headers object; `null` and `undefined` values are skipped |
-| `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers? }` |
+| `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers?, signal? }` |
+| `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
 | `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
@@ -1869,7 +1873,7 @@ The <code>Anu.ServerAPI</code> is basically built on top of <code>Promise</code>
 
 Every call settles: any status from <code>200</code> to <code>299</code> resolves the <code>Promise</code>, every other status rejects it.
 
-The <code>.catch()</code> callback receives <code>{ status, response }</code> where <code>response</code> is the parsed JSON body of the error response, or <code>null</code> if the body is empty or not JSON. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
+The <code>.catch()</code> callback receives an <code>Error</code> with a readable <code>message</code> and two extra fields, <code>{ status, response }</code> where <code>response</code> is the parsed JSON body of the error response, or <code>null</code> if the body is empty or not JSON. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
 
 ```typescript
 Anu
@@ -1979,6 +1983,24 @@ Anu.ServerAPI.file('/upload', file, undefined, { headers: { 'X-Request-Id': id }
 - Common headers are sent only to the page's own origin and to the origin of <code>baseURL</code>, so a token cannot leak to another site. To send a header elsewhere, pass it in <code>options</code>.
 - <code>file()</code> ignores <code>Content-Type</code>, because the browser has to set it for uploads.
 
+<h3 id="aborting-requests">Aborting a request</h3>
+
+Every method accepts an <code>AbortSignal</code> in <code>options.signal</code>. Aborting stops the request and rejects the <code>Promise</code> with an <code>Error</code> whose <code>name</code> is <code>'AbortError'</code> and whose <code>status</code> is <code>0</code>. If the signal is already aborted, no request is sent.
+
+```typescript
+const controller = new AbortController();
+
+Anu.ServerAPI
+    .get('/forms', undefined, { signal: controller.signal })
+    .catch((error) => {
+        if (error.name === 'AbortError') {
+            return; // Cancelled on purpose, not a network failure.
+        }
+    });
+
+controller.abort();
+```
+
 <h3 id="get-and-delete-methods">The <strong>GET</strong> and <strong>DELETE</strong> HTTP methods</h3>
 
 - The <code>Anu.ServerAPI.get()</code> and <code>Anu.ServerAPI.delete()</code> perform a <strong>GET</strong> or <strong>DELETE</strong> HTTP method respectively to get data from the server or delete a specific data from the server
@@ -2067,6 +2089,17 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
         .file<UploadResponse>('/app/my-server-url/', file, data)
         .then(({ response }) => { /* response is UploadResponse | null */ })
         .catch(({ status }) => { /* status is number */ });
+    ```
+
+- The optional last argument also accepts <code>onProgress</code>. It is called with rising numbers between <code>0</code> and <code>1</code>. The value <code>1</code> arrives only when the server has accepted the upload:
+
+    ```typescript
+    const controller = new AbortController();
+
+    Anu.ServerAPI.file('/app/my-server-url/', file, data, {
+        onProgress: (fraction) => console.log(`${Math.round(fraction * 100)}%`),
+        signal: controller.signal
+    });
     ```
 
 <br>

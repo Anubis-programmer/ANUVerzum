@@ -1,6 +1,6 @@
 import Anu from '../../index';
 import type { ApiErrorResponse } from '../../index';
-import { installFakeXHR, requests, restoreXHR } from './fakeXHR';
+import { type FakeXHR, installFakeXHR, requests, restoreXHR } from './fakeXHR';
 
 const PENDING = Symbol('pending');
 
@@ -28,7 +28,7 @@ describe('ServerAPI promises always settle', () => {
         const promise = Anu.ServerAPI.get('/x');
         requests[0].respond(status);
 
-        expect(await outcomeOf(promise)).toEqual({ rejected: { status, response: null } });
+        expect(await outcomeOf(promise)).toMatchObject({ rejected: { status, response: null } });
     });
 
     describe('error response body', () => {
@@ -59,14 +59,39 @@ describe('ServerAPI promises always settle', () => {
             const promise = Anu.ServerAPI.get('/x');
 
             expect(() => requests[0].respond(502, body)).not.toThrow();
-            expect(await outcomeOf(promise)).toEqual({ rejected: { status: 502, response: null } });
+            expect(await outcomeOf(promise)).toMatchObject({ rejected: { status: 502, response: null } });
         });
 
         test.each(['onerror', 'ontimeout'] as const)('%s rejects with status 0 and a null response', async handler => {
             const promise = Anu.ServerAPI.get('/x');
             requests[0][handler]!();
 
-            expect(await outcomeOf(promise)).toEqual({ rejected: { status: 0, response: null } });
+            expect(await outcomeOf(promise)).toMatchObject({ rejected: { status: 0, response: null } });
+        });
+    });
+
+    describe('every rejection is an Error with a readable message', () => {
+        test.each<[string, (xhr: FakeXHR) => void, number, string]>([
+            ['HTTP error', xhr => xhr.respond(500), 500, 'The request failed with status 500.'],
+            ['network failure', xhr => xhr.onerror!(), 0, 'The request failed: no response was received.'],
+            ['timeout', xhr => xhr.ontimeout!(), 0, 'The request timed out.'],
+            ['abort', xhr => xhr.abort(), 0, 'The request was aborted.']
+        ])('%s', async (_name, fail, status, message) => {
+            const promise = Anu.ServerAPI.get('/x');
+            fail(requests[0]);
+            const { rejected } = (await outcomeOf(promise)) as { rejected: ApiErrorResponse };
+
+            expect(rejected).toBeInstanceOf(Error);
+            expect(rejected.message).toBe(message);
+            expect(rejected).toMatchObject({ status, response: null });
+        });
+
+        test('status and response stay enumerable', async () => {
+            const promise = Anu.ServerAPI.get('/x');
+            requests[0].respond(422, '{"a":1}');
+            const { rejected } = (await outcomeOf(promise)) as { rejected: ApiErrorResponse };
+
+            expect({ ...rejected }).toEqual({ status: 422, response: { a: 1 } });
         });
     });
 

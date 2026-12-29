@@ -235,7 +235,7 @@ export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, Funct
 export type { ContextValue, ConsumerProps };
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware,
               Store, SelectorFn, CreateSelectorFn };
-export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions };
+export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRequestOptions, ApiFileOptions };
 export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions };
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener };
 ```
@@ -1526,12 +1526,17 @@ const _setXHR = <T>(
 ): XMLHttpRequest
 ```
 
-Three event handlers are registered on every XHR:
-- `onerror` → `errorHandler({ status: 0, response: null })` — network-level failure.
+Four event handlers are registered on every XHR:
+- `onerror` → `errorHandler` with an `Error` that also carries `status: 0` and `response: null` — network-level failure.
 - `ontimeout` → same as `onerror` — request timed out.
+- `onabort` → `errorHandler` with an `Error` named `AbortError` that also carries `status: 0` and `response: null`.
 - `onload` → any `XHR.status` in `200–299` is a success and every other status calls `errorHandler` with that status code. Both paths pass the body through the shared `_parseBody` helper: `JSON.parse(response)`, with `null` for an empty body or invalid JSON (the latter is logged with `console.error`). The error body is typed through `ApiErrorResponse<T>`. There is no list of known codes, so a non-standard status (e.g. `419`) still settles the promise.
 
-A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout, or a `file()` call without a file, which sends no request), as opposed to a real HTTP error code.
+Every rejection value is a real `Error` built by `_createError(message, status, response)`, so generic code that checks `instanceof Error` or reads `message` works. `status` and `response` are own enumerable properties, so handlers that destructure `{ status, response }` work as well.
+
+A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout, abort, or a `file()` call without a file, which sends no request), as opposed to a real HTTP error code.
+
+Every method sends through `_send(XHR, options, body?)`, which handles `options.signal`. An already aborted signal throws the `AbortError` inside the promise executor, so the promise rejects and nothing is sent. The check runs right before `XHR.send()`, so it also covers a `headers` function that aborts the signal. Otherwise an `abort` listener calls `XHR.abort()`, and `onloadend` removes it, so a long-lived signal does not collect listeners.
 
 <h3 id="url-resolution">URL resolution and base URL</h3>
 
@@ -1583,9 +1588,11 @@ delete<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions
 Identical to `get` in implementation, uses HTTP `DELETE`.
 
 ```typescript
-file<T>(url: string, files: File | File[], data?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
+file<T>(url: string, files: File | File[], data?: Record<string, any>, options?: ApiFileOptions): Promise<ApiSuccessResponse<T>>
 ```
 Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically. If `files` is missing or an empty array, no request is sent and the promise rejects with an `Error` that also carries `status: 0` and `response: null`, so handlers that destructure `{ status }` keep working.
+
+`options.onProgress` receives fractions from `XHR.upload.onprogress`. `_createProgressReporter` lets only rising values through. A fully sent body is not reported as `1`, because the server can still reject it: `1` is reported only for a `2xx` response, after the promise is resolved but before its `.then()` callbacks run. The upload listener is attached only when `onProgress` is given, because it forces a CORS preflight on cross-origin requests.
 
 <br>
 <hr>

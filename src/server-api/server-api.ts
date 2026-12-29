@@ -5,10 +5,11 @@ let _headers: ApiHeaders | (() => ApiHeaders) = {};
 const _resolveURL = (url: string): string => (/^https?:\/\//.test(url) ? url : `${_baseURL}${url}`);
 
 export type ApiSuccessResponse<T = any> = { status: number; response: T | null };
-export type ApiErrorResponse<T = any> = { status: number; response: T | null };
+export type ApiErrorResponse<T = any> = Error & { status: number; response: T | null };
 
 export type ApiHeaders = Record<string, string | null | undefined>;
-export type ApiRequestOptions = { headers?: ApiHeaders };
+export type ApiRequestOptions = { headers?: ApiHeaders; signal?: AbortSignal };
+export type ApiFileOptions = ApiRequestOptions & { onProgress?: (fraction: number) => void };
 export type ApiConfig = { baseURL?: string; headers?: ApiHeaders | (() => ApiHeaders) };
 
 type SuccessHandler<T> = (result: ApiSuccessResponse<T>) => void;
@@ -28,14 +29,23 @@ const _parseBody = <T>(body: string): T | null => {
     }
 };
 
+const _createError = (message: string, status = 0, response: any = null): ApiErrorResponse =>
+    Object.assign(new Error(message), { status, response });
+
+const _createAbortError = (): ApiErrorResponse =>
+    Object.assign(_createError('The request was aborted.'), { name: 'AbortError' });
+
 const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): XMLHttpRequest => {
     const XHR = new XMLHttpRequest();
 
     XHR.onerror = () => {
-        errorHandler({ status: 0, response: null });
+        errorHandler(_createError('The request failed: no response was received.'));
     };
     XHR.ontimeout = () => {
-        errorHandler({ status: 0, response: null });
+        errorHandler(_createError('The request timed out.'));
+    };
+    XHR.onabort = () => {
+        errorHandler(_createAbortError());
     };
     XHR.onload = () => {
         const { status, response } = XHR;
@@ -43,7 +53,7 @@ const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandle
         if (status >= 200 && status < 300) {
             successHandler({ status, response: _parseBody<T>(response) });
         } else {
-            errorHandler({ status, response: _parseBody(response) });
+            errorHandler(_createError(`The request failed with status ${status}.`, status, _parseBody(response)));
         }
     };
 
@@ -109,6 +119,36 @@ const _setHeaders = (XHR: XMLHttpRequest, headers: Map<string, [string, string]>
     });
 };
 
+const _send = (
+    XHR: XMLHttpRequest,
+    { signal }: ApiRequestOptions,
+    body?: XMLHttpRequestBodyInit
+): void => {
+    if (signal) {
+        if (signal.aborted) {
+            throw _createAbortError();
+        }
+
+        const abort = (): void => XHR.abort();
+
+        signal.addEventListener('abort', abort);
+        XHR.onloadend = () => signal.removeEventListener('abort', abort);
+    }
+
+    XHR.send(body);
+};
+
+const _createProgressReporter = (onProgress: (fraction: number) => void): ((fraction: number) => void) => {
+    let highest = 0;
+
+    return fraction => {
+        if (fraction > highest) {
+            highest = fraction;
+            onProgress(fraction);
+        }
+    };
+};
+
 const _serverGetAPI =
     (url: string, params?: Record<string, any>, options: ApiRequestOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
@@ -116,7 +156,7 @@ const _serverGetAPI =
         const requestURL = _buildURL(url, params);
         XHR.open('GET', requestURL, true);
         _setHeaders(XHR, _collectHeaders(requestURL, {}, options));
-        XHR.send();
+        _send(XHR, options);
     };
 
 const _sendJSON = (XHR: XMLHttpRequest, url: string, data: unknown, options: ApiRequestOptions): void => {
@@ -125,11 +165,7 @@ const _sendJSON = (XHR: XMLHttpRequest, url: string, data: unknown, options: Api
 
     _setHeaders(XHR, _collectHeaders(url, defaults, options));
 
-    if (hasData) {
-        XHR.send(JSON.stringify(data));
-    } else {
-        XHR.send();
-    }
+    _send(XHR, options, hasData ? JSON.stringify(data) : undefined);
 };
 
 const _serverPostAPI =
@@ -157,24 +193,26 @@ const _serverDeleteAPI =
         const requestURL = _buildURL(url, params);
         XHR.open('DELETE', requestURL, true);
         _setHeaders(XHR, _collectHeaders(requestURL, {}, options));
-        XHR.send();
+        _send(XHR, options);
     };
 
 const _serverFileAPI =
-    (url: string, files: File | File[], data: Record<string, any> = {}, options: ApiRequestOptions = {}) =>
+    (url: string, files: File | File[], data: Record<string, any> = {}, options: ApiFileOptions = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
         if (!files || (Array.isArray(files) && files.length === 0)) {
-            errorHandler(
-                Object.assign(new Error('ServerAPI.file() requires a file or an array of files.'), {
-                    status: 0,
-                    response: null
-                })
-            );
+            errorHandler(_createError('ServerAPI.file() requires a file or an array of files.'));
 
             return;
         }
 
-        const XHR = _setXHR<T>(successHandler, errorHandler);
+        const reportProgress = options.onProgress ? _createProgressReporter(options.onProgress) : null;
+        const XHR = _setXHR<T>(result => {
+            successHandler(result);
+
+            if (reportProgress) {
+                reportProgress(1);
+            }
+        }, errorHandler);
         const requestURL = _buildURL(url);
         XHR.open('POST', requestURL, true);
 
@@ -190,7 +228,16 @@ const _serverFileAPI =
         });
 
         formData.append('data', JSON.stringify(data));
-        XHR.send(formData);
+
+        if (reportProgress) {
+            XHR.upload.onprogress = ({ lengthComputable, loaded, total }) => {
+                if (lengthComputable && loaded < total) {
+                    reportProgress(loaded / total);
+                }
+            };
+        }
+
+        _send(XHR, options, formData);
     };
 
 const ServerAPI = {
@@ -231,7 +278,7 @@ const ServerAPI = {
         url: string,
         files: File | File[],
         data?: Record<string, any>,
-        options?: ApiRequestOptions
+        options?: ApiFileOptions
     ): Promise<ApiSuccessResponse<T>> =>
         new Promise(_serverFileAPI(url, files, data, options))
 };
