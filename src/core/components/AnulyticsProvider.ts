@@ -12,14 +12,12 @@ const EventTypes = {
 
 type UserActionEvent = {
     type: string;
-    keyCode?: number | null;
     pageX?: number;
     pageY?: number;
     target?: {
         id?: string;
         name?: string;
         nodeName?: string;
-        value?: string;
     };
 };
 
@@ -87,10 +85,9 @@ const AnulyticsState = (() => {
         trackEvent: (
             {
                 type,
-                keyCode = null,
                 pageX = 0,
                 pageY = 0,
-                target: { id = '', name = '', nodeName = '', value = '' } = {}
+                target: { id = '', name = '', nodeName = '' } = {}
             }: UserActionEvent,
             rawProps: unknown
         ): void => {
@@ -107,10 +104,8 @@ const AnulyticsState = (() => {
                     timestamp: new Date().getTime(),
                     properties: {
                         id,
-                        keyCode,
                         name,
                         nodeName,
-                        value,
                         pageX,
                         pageY,
                         scrollTop,

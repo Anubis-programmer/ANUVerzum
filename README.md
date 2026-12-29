@@ -243,7 +243,9 @@ While `Anu.Anulytics.Provider` is mounted, every dispatched action sends an even
 
 The key is the action type, the value is a list of fields of the action. A dot reads a nested field.
 
-**Breaking change:** earlier versions sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`).
+`Anu.Anulytics.trackEvent(event, props)` sends neither the value of the field nor the key code. Pass a needed value in `props`. `props` is sent unchanged, so do not put personal data in it.
+
+**Breaking change:** earlier versions sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields.
 
 <hr>
 

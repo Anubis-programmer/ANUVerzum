@@ -2228,12 +2228,10 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         The <code>properties</code> are typically set when <code>Anu.Anulytics.trackEvent()</code> has been used or an action was dispatched.<br>
         The <code>properties</code> are empty on <code>'initialization'</code>, <code>'navigation'</code> and <code>'pageLeave'</code>.
 
-    - The <code>UserActionProperties</code> type can have various properties, like <code>id</code>, <code>name</code>, <code>url</code> and <code>value</code>:
+    - The <code>UserActionProperties</code> type can have various properties, like <code>id</code>, <code>name</code> and <code>url</code>:
         - The <code>id</code> is the value of the ID attribute of the DOM element with the given event handler tracked: <code>event.target.id</code> (optional but <strong>HIGHLY RECOMMENDED</strong> to set).
         - The <code>name</code> is the value of the name attribute of the DOM element with the given event handler tracked: <code>event.target.name</code> (optional but <strong>HIGHLY RECOMMENDED</strong> to set).
         - The <code>nodeName</code> is the name of the DOM node with the given event handler tracked: <code>event.target.nodeName</code>.
-        - The <code>keyCode</code> is the ASCII code of the key pressed (if the given element is a keyboard event, like <code>keyup</code>) or null.
-        - The <code>value</code> is the value of the DOM element with the given event handler tracked: <code>event.target.value</code>.
         - The <code>pageX</code> is the X-coordinate of the mouse position from the left side of the page: <code>event.pageX</code>.
         - The <code>pageY</code> is the Y-coordinate of the mouse position from the top of the page: <code>event.pageY</code>.
         - The <code>scrollTop</code> is the amount the user scrolled from the top of the page.
@@ -2245,8 +2243,6 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
                 id: string;
                 name: string;
                 nodeName: string;
-                keyCode: number | null;
-                value?: string;
                 pageX: number;
                 pageY: number;
                 scrollTop: number;
@@ -2278,6 +2274,18 @@ If you want to track additional elements, call <code>Anu.Anulytics.trackEvent(ev
 - It takes two arguments:
     - The <code>event</code> object is always needed because this object contains required information to track.
     - The <code>props</code> is optional: either an object (not an array) or null. 
+- The value of the field and the pressed key are <strong>not</strong> sent, because they would record what the visitor types. If you need a value, pass it in <code>props</code>:
+
+    ```typescript
+    <select
+        name="pattern"
+        onChange={(event) => Anu.Anulytics.trackEvent(event, { patternId: event.target.value })}
+    >
+        {/* ... */}
+    </select>
+    ```
+
+> <strong>Privacy:</strong> <code>props</code> is sent to your analytics server unchanged. Do not put personal data in it, such as names, e-mail addresses, passwords or anything typed into a free text field, unless the user agreed to it.
 
 <br>
 

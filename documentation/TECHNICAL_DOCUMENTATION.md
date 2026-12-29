@@ -1437,7 +1437,7 @@ const AnulyticsState = (() => {
 - `setTrackedActions(trackedActions)` — stores the allow-list of action fields, called from `componentDidMount` and `componentDidUpdate`, so a changed list applies to the next action.
 - `getStartDate()` — returns the module-load timestamp, used for the `initialization` event.
 - `sendEvent(key, val, extra?)` — fires a POST for a raw event object; `extra` is merged at the top level (used to attach `system` to `pageLeave`).
-- `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object.
+- `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object. It reads the event type, the target's `id`, `name` and `nodeName`, and the pointer and scroll positions. It never reads `target.value` or `keyCode`, because that would record what the visitor types. `props` is sent unchanged.
 - `trackStateChange(action)` — builds and sends a `stateChange` event (called automatically by the store).
 
 **Privacy of `stateChange` events.** By default an event holds the action type (`eventType`), the time and the path (`properties.url`). `pickTrackedFields` adds `properties.action` only when `trackedActions` lists fields for that action type and at least one of them exists. The keys of that object are the listed paths (`{ 'payload.patternId': 3 }`). `readField` follows own properties only, so a missing field, a `null` parent or an inherited name such as `toString` is left out without an error. The previous and next state never reach this module.
