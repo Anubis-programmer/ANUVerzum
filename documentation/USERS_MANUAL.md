@@ -104,11 +104,23 @@
         </li>
     </ul>
     <li>
+        <a href="#head-component">Setting the page title and description - &lt;Anu.Head /&gt;</a>
+    </li>
+    <li>
         <a href="#server-api">Calling the server asynchronously - The Server API</a>
     </li>
     <ul>
         <li>
             <a href="#configure-base-url">Configuring the base URL</a>
+        </li>
+        <li>
+            <a href="#request-headers">Setting request headers</a>
+        </li>
+        <li>
+            <a href="#request-timeout">Setting a timeout</a>
+        </li>
+        <li>
+            <a href="#aborting-requests">Aborting a request</a>
         </li>
         <li>
             <a href="#get-and-delete-methods">GET and DELETE HTTP methods</a>
@@ -191,6 +203,9 @@
         </li>
         <li>
             <a href="#abbreviating-numbers">Abbreviating numbers</a>
+        </li>
+        <li>
+            <a href="#formatting-dates">Formatting dates</a>
         </li>
     </ul>
     <li>
@@ -482,11 +497,19 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `SelectorFn<TInput, TOutput>` | Selector function signature for `createSelector` |
 | `CreateSelectorFn` | Overloaded interface for `Anu.store.createSelector` — enables full type inference on transformation parameters |
 | `ApiSuccessResponse<T>` | Successful HTTP response `{ status: number; response: T \| null }` |
-| `ApiErrorResponse` | Error HTTP response `{ status: number; response: null }` |
+| `ApiErrorResponse<T>` | Rejection value: an `Error` with `{ reason: ApiErrorReason; status: number; response: T \| null }` |
+| `ApiErrorReason` | Why a request failed: `'http' \| 'network' \| 'timeout' \| 'abort' \| 'invalid'` |
+| `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers?, timeout? }` |
+| `ApiHeaders` | Request headers object; `null` and `undefined` values are skipped |
+| `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers?, signal?, timeout? }` |
+| `ApiPostOptions` | Last argument of `ServerAPI.post()`: `ApiRequestOptions` and `{ keepalive? }` |
+| `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
-| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
+| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string; scroll: boolean }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
+| `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
+| `AnulyticsEventType` | Event types for the `events` prop of `Anu.Anulytics.Provider`: `'initialization' \| 'navigation' \| 'userAction' \| 'stateChange' \| 'pageLeave'` |
 
 #### Library development scripts
 
@@ -1638,9 +1661,16 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
 
 <h3 id="router-configuration">Configuring the router (hash mode &amp; basename)</h3>
 
-- By default the router uses the <strong>History API</strong> (real paths via <code>pushState</code>) and assumes the app is mounted at the domain root. Call <code>Anu.History.configure(...)</code> <strong>once at app startup, before your first render</strong>, to change either:
+- By default the router uses the <strong>History API</strong> (real paths via <code>pushState</code>) and assumes the app is mounted at the domain root. Call <code>Anu.History.configure(...)</code> <strong>once at app startup, before your first render</strong>, to change any of these:
     - <code>mode: 'hash'</code> — navigate over the URL fragment (<code>#/foo</code>) instead of the path. Use this on a <strong>static host</strong> (e.g. GitHub Pages) where opening a deep link or hard-refreshing a real path would 404 at the server — the fragment is client-only, so the server only ever sees <code>index.html</code>.
     - <code>basename: '/my-app'</code> — a base-path prefix for apps not served from the root (GitHub Pages project sites, reverse-proxy subpaths). The basename is stripped from the URL before <code>path</code> matching and prepended to every <code>&lt;Link&gt;</code> <code>href</code> and <code>goTo</code> target, so your route <code>path</code>s and <code>to</code>s stay written relative to the app root.
+    - <code>scroll: true</code> — let the router handle the scroll position:
+        - A new page opens at the top, or at the element whose <code>id</code> is in the <code>#fragment</code> (<code>to="/forms#sizes"</code>, also in hash mode).
+        - Back and forward return to the earlier position. If the content loads later, the router waits for it for up to 3 seconds, then scrolls as far as the page allows. It also works after a reload.
+        - Navigation with <code>replace</code> keeps the position.
+        - If the visitor scrolls, presses a key or clicks meanwhile, the router stops moving the page.
+        - It handles the scrolling of the whole page only, not of a scrollable element inside it.
+        - If you call <code>history.pushState</code> yourself, do not copy <code>history.state</code> into the new state: the router keeps the key of the entry there. With <code>history.replaceState</code>, do copy it.
 
     ```typescript
     // Static host served from https://<user>.github.io/<repo>/
@@ -1653,7 +1683,9 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
     Anu.History.configure({ mode: 'hash', basename: '/<repo>' });
     ```
 
-    Both options default to backward-compatible values (<code>mode: 'history'</code>, no basename), so existing apps need no change.
+    A query string does not affect route matching in either mode. In hash mode it is part of the fragment (<code>#/users?page=2</code>), so read it from <code>window.location.hash</code>; in history mode from <code>window.location.search</code>.
+
+    All options default to backward-compatible values (<code>mode: 'history'</code>, no basename, no scroll handling), so existing apps need no change.
 
 <h3 id="linking-and-routing">Linking and routing</h3>
 
@@ -1725,6 +1757,8 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
 
 <h3 id="route-params-and-switch">Dynamic params and the <code>&lt;Anu.History.Switch /&gt;</code></h3>
 
+- Parameters are <strong>decoded</strong>: on <code>/forma/kancs%C3%B3</code> the route <code>/forma/:nev</code> gives <code>'kancsó'</code>. Do not call <code>decodeURIComponent()</code> on them again, because it throws on a value such as <code>'100%'</code>. A malformed value is returned as it is in the URL.
+- A route can contain accented characters and spaces: <code>path="/forma/kancsó"</code>. When you build a link from a value that may contain <code>/</code>, <code>?</code>, <code>#</code> or <code>%</code>, encode it: <code>to={`/forma/${encodeURIComponent(nev)}`}</code>.
 - A route reads its captured parameters from <code>match.params</code>. Each <code>:name</code> in the <code>path</code> becomes a key; a trailing <code>*</code> splat is stored under <code>'*'</code>:
 
     ```typescript
@@ -1821,7 +1855,7 @@ There are two ways to read a matched route's parameters. Use <code>match.params<
 
 A component that lives <em>outside</em> a <code>&lt;Anu.History.Route /&gt;</code> / <code>&lt;Anu.History.Switch /&gt;</code> — a navigation menu marking the active page, a breadcrumb, a tab strip — often needs to know the current route and re-render when navigation happens. Don't read <code>window.location</code> yourself (it doesn't know your <code>mode</code>/<code>basename</code> configuration), and don't listen for <code>popstate</code> yourself (in-app navigation uses <code>pushState</code>, which fires no <code>popstate</code> — a listener would appear to work in hash mode and silently fail in history mode). Use the router's own API instead:
 
-- **`Anu.History.getCurrentPath()`** — the current path exactly as route patterns see it: basename-stripped, and read from the fragment in hash mode (e.g. <code>'/users/42'</code>).
+- **`Anu.History.getCurrentPath()`** — the current path exactly as route patterns see it: basename-stripped, and read from the fragment in hash mode (e.g. <code>'/users/42'</code>). It never contains the query string. It is percent-encoded, as in the browser (<code>'/forma/kancs%C3%B3'</code>), so use <code>matchPath()</code> instead of comparing it with an accented text.
 - **`Anu.History.subscribe(listener)`** — calls <code>listener(path)</code> on <em>every</em> route change: <code>Link</code> clicks, <code>goTo()</code>, <code>Redirect</code>, browser back/forward and manual hash edits. Returns an <strong>unsubscribe</strong> function — always call it when your component unmounts.
 - **`Anu.History.matchPath(path, options?)`** — matches a route pattern against the <em>current</em> location using the router's own matcher (same <code>:param</code> / <code>:param?</code> / <code>*</code> / <code>exact</code> semantics as <code>Route</code>); returns the <code>RouteMatch</code> (<code>{ path, url, isExact, params }</code>) or <code>null</code>.
 - **`Anu.History.getConfig()`** — a read-only snapshot of the router configuration (<code>{ mode, basename }</code>).
@@ -1857,11 +1891,48 @@ A component that lives <em>outside</em> a <code>&lt;Anu.History.Route /&gt;</cod
 
 <br>
 
+<h2 id="head-component">Setting the page title and description - <strong><code>&lt;Anu.Head /&gt;</code></strong></h2>
+
+Render <code>&lt;Anu.Head /&gt;</code> anywhere in a page to set the browser tab title and the <code>description</code> meta tag. It adds nothing to the page itself.
+
+```tsx
+const App = () => (
+    <div>
+        <Anu.Head title="Kancsó bolt" description="Kézzel festett kancsók" />
+
+        <Anu.History.Route path="/tulipanos" render={() => (
+            <Anu.Head title="Tulipános kancsó" />
+        )} />
+    </div>
+);
+```
+
+- Both props are optional. If several are mounted, the last mounted one that sets a value wins, separately for each value. On <code>/tulipanos</code> the title changes and the description stays.
+- Put the default <code>&lt;Anu.Head /&gt;</code> before the routes, as above.
+- When it is unmounted, the value of the one that is still mounted comes back, or the original value of the page.
+- A <code>description</code> tag sent by the server is updated, not duplicated.
+- Values are always set as text, never as HTML.
+- It works in the browser only. Crawlers and link previews that do not run JavaScript see what the server sent.
+
+<br>
+
 <h2 id="server-api">Calling the server asynchronously - <strong>The Server API</strong></h2>
 
 The <code>Anu.ServerAPI</code> is basically built on top of <code>Promise</code> and currently has 5 methods <code>get()</code>, <code>post()</code>, <code>put()</code>, <code>delete()</code> and <code>file()</code>.
 
-The <code>.catch()</code> callback receives <code>{ status, response }</code> where <code>response</code> is always <code>null</code> on failure. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
+Every call settles: any status from <code>200</code> to <code>299</code> resolves the <code>Promise</code>, every other status rejects it.
+
+The <code>.catch()</code> callback receives an <code>Error</code> with a readable <code>message</code> and three extra fields, <code>{ reason, status, response }</code> where <code>response</code> is the parsed JSON body of the error response, or <code>null</code> if the body is empty or not JSON. <code>status</code> is the HTTP status code for server-side errors (e.g. <code>404</code>, <code>500</code>) and <code>0</code> for network-level failures such as no internet connection, DNS error, or a CORS rejection (i.e. no HTTP response was received at all).
+
+The <code>reason</code> tells why the request failed:
+
+| `reason` | Meaning | `status` |
+|---|---|---|
+| `'http'` | The server answered with an error status | the HTTP status |
+| `'network'` | No response: connection lost, DNS error, CORS rejection | `0` |
+| `'timeout'` | The request took longer than the `timeout` | `0` |
+| `'abort'` | The application aborted it with a `signal` | `0` |
+| `'invalid'` | It could not be sent, e.g. `file()` without a file | `0` |
 
 ```typescript
 Anu
@@ -1870,9 +1941,11 @@ Anu
     .then(({ response }) => {
         // response is MyItem | null
     })
-    .catch(({ status }) => {
-        if (status === 0) {
-            // Network-level failure — no response was received.
+    .catch(({ reason, status }) => {
+        if (reason === 'timeout') {
+            // The server is slow. Offer to try again.
+        } else if (reason === 'network') {
+            // No response was received.
             // Show a "check your connection" message to the user.
         } else if (status === 401) {
             // Server responded with 401 Unauthorized — redirect to login.
@@ -1881,6 +1954,25 @@ Anu
             // Server responded with 404 Not Found.
         } else {
             // Any other HTTP error (403, 500, etc.).
+        }
+    });
+```
+
+Use the <code>ApiErrorResponse&lt;T&gt;</code> type to read the error body in a type-safe way, e.g. to show which form field is invalid:
+
+```typescript
+import Anu, { type ApiErrorResponse } from 'anu-verzum';
+
+interface FormError {
+    error: { fields: Record<string, string> };
+}
+
+Anu
+    .ServerAPI
+    .post('/app/my-server-url/', { name: '' })
+    .catch(({ status, response }: ApiErrorResponse<FormError>) => {
+        if (status === 422) {
+            console.log(response?.error.fields.name); // e.g. 'required'
         }
     });
 ```
@@ -1934,6 +2026,55 @@ npm install --save-dev cross-env
 
 This is not a `.env` file — `cross-env` sets the variable directly in the process environment before webpack runs, and `DefinePlugin` reads it at build time and bakes the value into the bundle as a string literal.
 
+<h3 id="request-headers">Setting request headers</h3>
+
+Use <code>configure()</code> for headers that every request needs, and the optional last <code>options</code> argument for a single request:
+
+```typescript
+Anu.ServerAPI.configure({ baseURL: '/app', headers: () => ({ 'X-CSRF-Token': token }) });
+
+Anu.ServerAPI.post('/forms', data, { headers: { 'X-Request-Id': id } });
+Anu.ServerAPI.get('/forms', undefined, { headers: { 'X-Request-Id': id } });
+Anu.ServerAPI.file('/upload', file, undefined, { headers: { 'X-Request-Id': id } });
+```
+
+- <code>headers</code> in <code>configure()</code> is an object or a function. A function runs for every request, so a changed token is used at once.
+- <code>configure()</code> changes only the fields it is given, so the base URL and the headers can be set separately. <code>configure({ headers: {} })</code> removes the common headers.
+- A per-request header replaces the common one with the same name, ignoring case. Headers with a <code>null</code> or <code>undefined</code> value are skipped.
+- Common headers are sent only to the page's own origin and to the origin of <code>baseURL</code>, so a token cannot leak to another site. To send a header elsewhere, pass it in <code>options</code>.
+- <code>file()</code> ignores <code>Content-Type</code>, because the browser has to set it for uploads.
+
+<h3 id="request-timeout">Setting a timeout</h3>
+
+There is no timeout by default. Set one in milliseconds for every request, for a single one, or both:
+
+```typescript
+Anu.ServerAPI.configure({ timeout: 10000 });
+
+Anu.ServerAPI.get('/report', undefined, { timeout: 60000 }); // overrides the common value
+Anu.ServerAPI.file('/upload', file, undefined, { timeout: 0 }); // no timeout
+```
+
+> The limit covers the whole request, including the upload. A common timeout therefore also stops a large <code>file()</code> upload, so give uploads a longer limit or <code>0</code>.
+
+<h3 id="aborting-requests">Aborting a request</h3>
+
+Every method accepts an <code>AbortSignal</code> in <code>options.signal</code>. Aborting stops the request and rejects the <code>Promise</code> with an <code>Error</code> whose <code>name</code> is <code>'AbortError'</code> and whose <code>status</code> is <code>0</code>. If the signal is already aborted, no request is sent.
+
+```typescript
+const controller = new AbortController();
+
+Anu.ServerAPI
+    .get('/forms', undefined, { signal: controller.signal })
+    .catch((error) => {
+        if (error.reason === 'abort') {
+            return; // Cancelled on purpose, not a network failure.
+        }
+    });
+
+controller.abort();
+```
+
 <h3 id="get-and-delete-methods">The <strong>GET</strong> and <strong>DELETE</strong> HTTP methods</h3>
 
 - The <code>Anu.ServerAPI.get()</code> and <code>Anu.ServerAPI.delete()</code> perform a <strong>GET</strong> or <strong>DELETE</strong> HTTP method respectively to get data from the server or delete a specific data from the server
@@ -1941,7 +2082,9 @@ This is not a `.env` file — `cross-env` sets the variable directly in the proc
 They are faster than the <strong>POST</strong> or <strong>PUT</strong> HTTP methods but lack the security as well.
 - Can take a <code>url</code> (string)
   - <strong>MUST ALWAYS START WITH "<code>/app</code>"!</strong>
-  - If it contains <strong>whitespace</strong> characters, those will be replaced with <code>_</code>.
+  - Spaces are encoded as <code>%20</code>, the same way in all five methods. Already encoded parts are not encoded again.
+  - A fragment (<code>#...</code>) is not sent to the server.
+  - It may already contain a query string. In this case <code>params</code> are appended with <code>&amp;</code>.
 - Can also take an optional <code>params</code> (object) argument
 - Returns a <code>Promise</code> object.
 You can send params within the URL <strong>AND/OR</strong> as URI query parameters, e.g.:
@@ -1973,7 +2116,8 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
 <h3 id="post-and-put-methods">The <strong>POST</strong> and <strong>PUT</strong> HTTP methods</h3>
 
 - The <code>Anu.ServerAPI.post()</code> and <code>Anu.ServerAPI.put()</code> perform an <strong>POST</strong> or <strong>PUT</strong> HTTP method respectively to send large data to the server and optionally get other data back.
-- It takes a <code>url</code> (string) and a <code>data</code> (object) argument and returns a <code>Promise</code> object:
+- <code>data</code> is optional. Without it (or with <code>null</code>) the request is sent with an empty body, e.g. <code>Anu.ServerAPI.post('/logout')</code>. The values <code>0</code>, <code>false</code> and <code>''</code> are sent as JSON.
+- It takes a <code>url</code> (string) and an optional <code>data</code> (any JSON-serializable value) argument and returns a <code>Promise</code> object:
 
     ```typescript
     interface CreateItemRequest {
@@ -2001,9 +2145,18 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
         .catch(({ status }) => { /* status is number */ });
     ```
 
+- The last argument of <code>post()</code> also accepts <code>keepalive: true</code>. The browser then finishes the request even if the page is closed meanwhile. Use it for small, last-minute messages:
+
+    ```typescript
+    Anu.ServerAPI.post('/app/draft-closed', { id }, { keepalive: true });
+    ```
+
+    Headers, response and errors work as usual. If the browser does not support it, or the body is over 64 KiB together with the <code>keepalive</code> requests still running, a normal request is sent, which may be lost when the page closes.
+
 <h3 id="file-method">The <strong>FILE</strong> HTTP method</h3>
 
 - The <code>Anu.ServerAPI.file()</code> performs a POST HTTP method and encodes one or more files to send them to the server.
+- If no file is given (or the array is empty), no request is sent and the <code>Promise</code> rejects with an <code>Error</code> whose <code>message</code> explains the problem and whose <code>status</code> is <code>0</code>.
 - It takes an <code>url</code> (string), a <code>file</code> (one <code>File</code> object or an <strong>ARRAY</strong> of <code>File</code> objects) argument and an optional <code>data</code> (object) and returns a <code>Promise</code> object:
 
     ```typescript
@@ -2020,48 +2173,89 @@ You can send params within the URL <strong>AND/OR</strong> as URI query paramete
         .catch(({ status }) => { /* status is number */ });
     ```
 
+- The optional last argument also accepts <code>onProgress</code>. It is called with rising numbers between <code>0</code> and <code>1</code>. The value <code>1</code> arrives only when the server has accepted the upload:
+
+    ```typescript
+    const controller = new AbortController();
+
+    Anu.ServerAPI.file('/app/my-server-url/', file, data, {
+        onProgress: (fraction) => console.log(`${Math.round(fraction * 100)}%`),
+        signal: controller.signal
+    });
+    ```
+
 <br>
 
 <h2 id="anulytics-api">Tracking users - <strong>The Anulytics API</strong></h2>
 
 <strong><code>&lt;ANUVerzum /&gt;</code> JS Framework</strong> comes with its built-in analytics tool.<br>
-Every tracked event (user interaction, navigation, state change, page leave) is sent to your server immediately as an individual HTTP POST request.
+Tracked events (user interaction, navigation, state change, page leave) are collected and sent to your server together, in one HTTP POST request.
 - It has two public interfaces: <code>&lt;Anu.Anulytics.Provider /&gt;</code> and <code>Anu.Anulytics.trackEvent()</code>.
 - In order to use the built-in analytics tool, you must wrap all your components you want to track within <code>&lt;Anu.Anulytics.Provider /&gt;</code> component
 (without this, you can't use <code>Anu.Anulytics.trackEvent()</code> event tracker functionality).
 
 <h3 id="anulytics-provider">Wrapping up your front-end project within the <code>&lt;Anu.Anulytics.Provider /&gt;</code> component</h3>
 
-- This component configures the analytics endpoint and sends each tracked event to the server as an individual HTTP POST request. It accepts any number of children (typically your app root).
-- Every event — initialization, navigation, user action, state change, or page leave — is sent immediately when it occurs.
-- It takes 4 properties:
+- This component configures the analytics endpoint and sends the tracked events to the server in batches. It accepts any number of children (typically your app root).
+- Waiting events are sent when 10 of them are collected, 5 seconds after the first one, or when the page gets hidden, whichever comes first. Their order and original time are kept.
+- <strong>Tracking is off by default.</strong> Nothing is sent until <code>enabled</code> is <code>true</code>.
+- It takes 10 properties:
     - <code>analyticsUrl</code>, which is a string that represents the URL of the server you want to send the data you collected.
-    - <code>userData</code> is an object of data about the user.
+    - <code>enabled</code> (optional, <code>false</code> by default) switches tracking on and off. It can change at any time, for example when the visitor gives or withdraws consent, and the children are not remounted.
+    While it is off, events are neither sent nor stored, so nothing is sent afterwards either. Switching it off also drops the events that are still waiting. Only the value <code>true</code> switches it on. Asking for the consent and storing it is the task of your application.
+    - <code>events</code> (optional) is the list of event types to send, e.g. <code>['navigation', 'userAction']</code>. Without it, all types are sent.
+    - <code>userData</code> is an object of data about the user. It can change at any time, e.g. after a login or logout, and the next event contains the new value. Events that are already waiting keep the old one.
     Make sure that you ask for permissions from the end-users and build the <code>userData</code> object accordingly in order to stay GDPR-compliant.
     Always ask permission from the end-user, highlighting the types of data you wish to use.
-    - <code>onSuccess</code> callback is a custom callback function that will be fired when data transmission ended successfully.
-    - <code>onFail</code> callback is a custom callback function that will be fired when data transmission failed.
+    - <code>batchSize</code> (optional, <code>10</code> by default) is the number of waiting events that triggers sending. With <code>1</code>, every event is sent at once.
+    - <code>batchInterval</code> (optional, <code>5000</code> by default) is the longest time in milliseconds an event waits.
+    - <code>trackBots</code> (optional, <code>false</code> by default) switches off the filter for automated browsers. By default no event is sent from a browser driven by a tool such as Selenium, Playwright or Cypress, so tests and robots do not distort the statistics.
+    Set it only in the end-to-end tests of the analytics itself, e.g. <code>trackBots={process.env.E2E === 'true'}</code>. <code>enabled</code> must still be <code>true</code>.
+    - <code>onSuccess</code> callback is a custom callback function that will be fired when data transmission ended successfully, once per request.
+    - <code>onFail</code> callback is a custom callback function that will be fired when data transmission failed, once per request.
+    - <code>trackedActions</code> (optional) lists the action fields to send when an action is dispatched. The key is the action type, the value is a list of fields of the action. A dot reads a nested field.
+    Without it, only the action type, the time and the path are sent. The store state is never sent.
+    List a field only if it holds no personal data, or if the user agreed to it. A listed object is sent with everything in it.
+
+        ```typescript
+        <Anu.Anulytics.Provider
+            enabled={consentGiven}
+            analyticsUrl={analyticsUrl}
+            onSuccess={handleSuccess}
+            onFail={handleFail}
+            trackedActions={{ 'form/select': ['formId', 'payload.patternId'] }}
+        >
+            <Your_Site_Goes_Here />
+        </Anu.Anulytics.Provider>
+
+        // dispatch({ type: 'form/select', formId: 7, payload: { patternId: 3, note: 'private' } }) sends:
+        // properties: { url: '/shop', action: { formId: 7, 'payload.patternId': 3 } }
+        ```
+
 
         ```typescript
         declare const analyticsUrl: string;
         declare const userData: Record<string, unknown>;
+        declare const consentGiven: boolean;
         declare const handleSuccess: (response: unknown) => void;
         declare const handleFail: (status: number) => void;
 
         const App = (): AnuElement => (
-            <Anu.Anulytics.Provider analyticsUrl={analyticsUrl} userData={userData} onSuccess={handleSuccess} onFail={handleFail}>
+            <Anu.Anulytics.Provider enabled={consentGiven} analyticsUrl={analyticsUrl} userData={userData} onSuccess={handleSuccess} onFail={handleFail}>
                 <Your_Site_Goes_Here />
             </Anu.Anulytics.Provider>
         );
         ```
 
-    - Each POST body sent to the server has the following shape — one event per request:
+    - Each POST body sent to the server is an <strong>array</strong> of events, even if there is only one:
 
         ```typescript
         type EventKey = 'initialization' | 'navigation' | 'userAction' | 'stateChange' | 'pageLeave';
 
-        type PostBody = {
-            startDate: number;              // module-load timestamp — session identifier
+        type PostBody = AnulyticsEvent[];
+
+        type AnulyticsEvent = {
+            startDate: number;              // start of tracking — session identifier
             user: Record<string, unknown>;
         } & {
             [K in EventKey]?: {
@@ -2084,12 +2278,12 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         ```
 
     - The event key identifies the type of event. These are the possible values:
-        - <code>'initialization'</code> is always set once the page loaded.
-        - <code>'navigation'</code> is set on inner navigation (if user clicks on a <code>&lt;Anu.History.Link /&gt;</code>, the <code>Anu.History.goTo()</code> was called or the user got redirected via <code>&lt;Anu.History.Redirect /&gt;</code>).
+        - <code>'initialization'</code> is set once each time tracking is switched on.
+        - <code>'navigation'</code> is set on every inner navigation: a click on <code>&lt;Anu.History.Link /&gt;</code>, a call of <code>Anu.History.goTo()</code>, an <code>&lt;Anu.History.Redirect /&gt;</code>, and the back and forward buttons. It contains the path only, never the query string. If you need a value from the query string, send it with <code>Anu.Anulytics.trackEvent()</code>.
         - <code>'userAction'</code> is set when <code>Anu.Anulytics.trackEvent()</code> has been used.<br>
         This is the only public API of <strong>Anulytics API</strong>, typically used for tracking user events (events triggered by user interactions).
         - <code>'stateChange'</code> is automatically called when an <strong>action</strong> gets dispatched.
-        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page).
+        - <code>'pageLeave'</code> is always set once the user focuses on another tab or closes the application (i.e.: leaving the current / actual page). Its <code>referrer</code> never contains a query string or a <code>#fragment</code>. Every batch is sent with <code>keepalive</code>, so it is not lost when the page closes.
 
     - The event object nested under the event key has three properties: <code>eventType</code>, <code>timestamp</code> and <code>properties</code>:
         - The <code>eventType</code> is a string that represents the event fired (e.g.: a <strong>user event</strong> (mouse event, keyboard event, etc.), a <strong>URI</strong> where the user navigated or an <strong>action type</strong> the user dispatched).
@@ -2099,12 +2293,10 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         The <code>properties</code> are typically set when <code>Anu.Anulytics.trackEvent()</code> has been used or an action was dispatched.<br>
         The <code>properties</code> are empty on <code>'initialization'</code>, <code>'navigation'</code> and <code>'pageLeave'</code>.
 
-    - The <code>UserActionProperties</code> type can have various properties, like <code>id</code>, <code>name</code>, <code>url</code> and <code>value</code>:
+    - The <code>UserActionProperties</code> type can have various properties, like <code>id</code>, <code>name</code> and <code>url</code>:
         - The <code>id</code> is the value of the ID attribute of the DOM element with the given event handler tracked: <code>event.target.id</code> (optional but <strong>HIGHLY RECOMMENDED</strong> to set).
         - The <code>name</code> is the value of the name attribute of the DOM element with the given event handler tracked: <code>event.target.name</code> (optional but <strong>HIGHLY RECOMMENDED</strong> to set).
         - The <code>nodeName</code> is the name of the DOM node with the given event handler tracked: <code>event.target.nodeName</code>.
-        - The <code>keyCode</code> is the ASCII code of the key pressed (if the given element is a keyboard event, like <code>keyup</code>) or null.
-        - The <code>value</code> is the value of the DOM element with the given event handler tracked: <code>event.target.value</code>.
         - The <code>pageX</code> is the X-coordinate of the mouse position from the left side of the page: <code>event.pageX</code>.
         - The <code>pageY</code> is the Y-coordinate of the mouse position from the top of the page: <code>event.pageY</code>.
         - The <code>scrollTop</code> is the amount the user scrolled from the top of the page.
@@ -2116,8 +2308,6 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
                 id: string;
                 name: string;
                 nodeName: string;
-                keyCode: number | null;
-                value?: string;
                 pageX: number;
                 pageY: number;
                 scrollTop: number;
@@ -2127,21 +2317,18 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
             };
             ```
     
-    - The <code>StateChangeProperties</code> type can have four properties: <code>url</code>, <code>prevState</code>, <code>action</code> and <code>nextState</code>:
-        - The <code>url</code> is the URL of the page that contains the DOM element with the given event handler tracked.
-        - The <code>prevState</code> is the global state object before the action was performed.
-        - The <code>action</code> is the dispatched action.
-        - The <code>nextState</code> is the global state object after the action was performed.
+    - The <code>StateChangeProperties</code> type can have two properties: <code>url</code> and <code>action</code>:
+        - The <code>url</code> is the path of the page where the action was dispatched.
+        - The <code>action</code> holds the fields listed in <code>trackedActions</code>, with the listed names as keys. It is missing if no field is listed for the action type or none of them exists.
+        - The state of the store is <strong>never</strong> sent.
 
             ```typescript
             type StateChangeProperties = {
                 url: string;
-                prevState: Record<string, unknown>;
-                action: Record<string, unknown>;
-                nextState: Record<string, unknown>;
+                action?: Record<string, unknown>;
             };
             ```
-    
+
     - The <code>User</code> type is an object of the developer choice.
     If not provided, an empty object will be passed.
 
@@ -2152,6 +2339,18 @@ If you want to track additional elements, call <code>Anu.Anulytics.trackEvent(ev
 - It takes two arguments:
     - The <code>event</code> object is always needed because this object contains required information to track.
     - The <code>props</code> is optional: either an object (not an array) or null. 
+- The value of the field and the pressed key are <strong>not</strong> sent, because they would record what the visitor types. If you need a value, pass it in <code>props</code>:
+
+    ```typescript
+    <select
+        name="pattern"
+        onChange={(event) => Anu.Anulytics.trackEvent(event, { patternId: event.target.value })}
+    >
+        {/* ... */}
+    </select>
+    ```
+
+> <strong>Privacy:</strong> <code>props</code> is sent to your analytics server unchanged. Do not put personal data in it, such as names, e-mail addresses, passwords or anything typed into a free text field, unless the user agreed to it.
 
 <br>
 
@@ -2751,6 +2950,23 @@ This currently supports only the <i>Hungarian</i> and the <i>English</i> abbrevi
         ```
 
     - This pair is the recommended foundation for a <code>NumberInput</code> or currency/decimal field: format the value for display, and parse the user's input back — without each component separately re-deriving the locale the Provider already holds.
+
+<h3 id="formatting-dates">Formatting dates</h3>
+
+- Use <code>Anu.Intl.formatDate(value, options?)</code> to show a date in the language of the nearest <code>&lt;Anu.Intl.Provider /&gt;</code>.
+    - The <code>value</code> is a <code>Date</code>, a timestamp in milliseconds or an ISO 8601 string.
+    - The <code>options</code> is an <code>Intl.DateTimeFormatOptions</code> object (<code>dateStyle</code>, <code>timeStyle</code>, <code>timeZone</code>, <code>month</code>, etc.) plus an optional <code>locale</code>, which overrides the Provider. The <code>options</code> of the Provider apply to numbers only.
+    - A date-only string such as <code>'2026-12-29'</code> is always shown as the same day, in every time zone. <code>timeZone</code> has no effect on it.
+    - A string with a time but without an offset (<code>'2026-12-29T10:00'</code>) is read as the local time of the visitor. Send the offset or <code>Z</code> from the server to avoid this.
+    - An invalid value, or a string that is not in ISO 8601 format, is returned as text, without an error.
+
+        ```typescript
+        Anu.Intl.formatDate('2026-12-29', { locale: 'hu', dateStyle: 'long' });    // → "2026. december 29."
+        Anu.Intl.formatDate('2026-12-29', { locale: 'en-US', dateStyle: 'long' }); // → "December 29, 2026"
+        Anu.Intl.formatDate(Date.now(), { dateStyle: 'short', timeStyle: 'medium' }); // log time, in the Provider's language
+        Anu.Intl.formatDate('2026-12-29T02:00:00Z', { locale: 'en-GB', dateStyle: 'short', timeZone: 'America/Los_Angeles' }); // → "28/12/2026"
+        Anu.Intl.formatDate('soon');                                               // → "soon"
+        ```
 
 <br>
 

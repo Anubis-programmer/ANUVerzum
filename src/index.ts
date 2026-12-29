@@ -12,6 +12,7 @@ import { PureComponent } from './core/components/PureComponent';
 import { Fragment } from './core/components/Fragment';
 import Connector from './core/components/Connector';
 import Feature from './core/components/Feature';
+import Head from './core/components/Head';
 import History, { goTo } from './core/components/History';
 import Intl from './core/components/Intl';
 import AnulyticsProvider, { trackEvent } from './core/components/AnulyticsProvider';
@@ -35,6 +36,7 @@ const Anu = {
     memo,
     render,
     Feature,
+    Head,
     History: {
         ...History,
         goTo
@@ -50,12 +52,14 @@ export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, Funct
 export type { ErrorInfo } from './core/components/Component';
 export type { ContextValue, ConsumerProps } from './core/components/Context';
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware, Store, SelectorFn, CreateSelectorFn } from './store/store';
-export type { ApiSuccessResponse, ApiErrorResponse } from './server-api/server-api';
+export type { ApiSuccessResponse, ApiErrorResponse, ApiErrorReason, ApiConfig, ApiHeaders, ApiRequestOptions, ApiPostOptions, ApiFileOptions } from './server-api/server-api';
 export { Component, PureComponent, Fragment, createElement, cloneElement, isValidElement, Children, createRef, createPortal, createContext, lazy, memo, render, goTo };
 export type { LazyOptions } from './core/lazy';
 export { AnulyticsProvider, trackEvent };
-export { store, ServerAPI, Utils, Connector, Feature, History, Intl };
-export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions } from './core/components/Intl';
+export type { AnulyticsEventType } from './core/components/AnulyticsProvider';
+export { store, ServerAPI, Utils, Connector, Feature, Head, History, Intl };
+export type { AbbreviateNumberOptions, FormatNumberOptions, FormatDateOptions, ParseNumberOptions } from './core/components/Intl';
+export type { HeadProps } from './core/components/Head';
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener } from './core/components/History';
 
 /* eslint-disable @typescript-eslint/no-namespace, @typescript-eslint/no-empty-object-type */

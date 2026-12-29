@@ -42,13 +42,8 @@ const createStore = <S = any, A extends Action = Action>(
 
     const _coreDispatch: Dispatch<A> = (action: A | ThunkAction): any => {
         _validateAction(action);
-        const prevState = { ..._currentState };
         _currentState = _currentReducer(_currentState, action as A);
-        trackStateChange(
-            prevState as Record<string, any>,
-            action as Record<string, any>,
-            _currentState as Record<string, any>
-        );
+        trackStateChange(action as Record<string, any>);
 
         _subscribers.forEach((subscriber) => {
             subscriber();

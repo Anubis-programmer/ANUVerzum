@@ -35,11 +35,11 @@ describe('History.getCurrentPath', () => {
 
 describe('History.getConfig', () => {
     test('reflects the defaults and the configured values', () => {
-        expect(Anu.History.getConfig()).toEqual({ mode: 'history', basename: '' });
+        expect(Anu.History.getConfig()).toEqual({ mode: 'history', basename: '', scroll: false });
 
         Anu.History.configure({ mode: 'hash', basename: '/app/' });
 
-        expect(Anu.History.getConfig()).toEqual({ mode: 'hash', basename: '/app' });
+        expect(Anu.History.getConfig()).toEqual({ mode: 'hash', basename: '/app', scroll: false });
     });
 
     test('returns a copy — mutating it does not affect the router', () => {

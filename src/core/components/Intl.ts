@@ -40,6 +40,12 @@ export interface FormatNumberOptions extends Intl.NumberFormatOptions {
     locale?: string;
 }
 
+export interface FormatDateOptions extends Intl.DateTimeFormatOptions {
+    locale?: string;
+    dateStyle?: 'full' | 'long' | 'medium' | 'short';
+    timeStyle?: 'full' | 'long' | 'medium' | 'short';
+}
+
 export interface ParseNumberOptions {
     locale?: string;
 }
@@ -366,8 +372,59 @@ const parseNumber = (text: string, options: ParseNumberOptions = {}): number | n
     }
 };
 
+const ISO_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+const isCalendarDate = (date: string): boolean => {
+    const parsed = new Date(`${date}T00:00:00Z`);
+
+    return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+};
+
+const parseISODate = (value: string): { date: Date; isDateOnly: boolean } | null => {
+    const match = ISO_DATE_PATTERN.exec(value);
+
+    if (!match || !isCalendarDate(match[1])) {
+        return null;
+    }
+
+    return {
+        date: new Date(value.replace(/(T.*[+-]\d{2})(\d{2})$/, '$1:$2')),
+        isDateOnly: !match[2]
+    };
+};
+
+const parseDate = (value: Date | number | string): { date: Date; isDateOnly: boolean } | null => {
+    if (typeof value === 'string') {
+        return parseISODate(value);
+    }
+
+    return value instanceof Date || typeof value === 'number' ? { date: new Date(value), isDateOnly: false } : null;
+};
+
+const formatDate = (value: Date | number | string, options: FormatDateOptions = {}): string => {
+    const parsed = parseDate(value);
+
+    if (!parsed || isNaN(parsed.date.getTime())) {
+        return String(value);
+    }
+
+    const { locale, ...formatOptions } = options;
+
+    try {
+        return new globalThis.Intl.DateTimeFormat(resolveLocale(locale), {
+            ...formatOptions,
+            ...(parsed.isDateOnly ? { timeZone: 'UTC' } : {})
+        }).format(parsed.date);
+    } catch (err) {
+        console.error(err);
+
+        return String(value);
+    }
+};
+
 const Intl = {
     abbreviateNumber,
+    formatDate,
     formatNumber,
     parseNumber,
     FormattedMessage,

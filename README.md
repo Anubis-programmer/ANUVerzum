@@ -197,13 +197,22 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `SelectorFn<TInput, TOutput>` | Selector function signature for `createSelector` |
 | `CreateSelectorFn` | Overloaded interface for `Anu.store.createSelector` — enables full type inference on transformation parameters |
 | `ApiSuccessResponse<T>` | Successful HTTP response `{ status: number; response: T \| null }` |
-| `ApiErrorResponse` | Error HTTP response `{ status: number; response: null }` |
+| `ApiErrorResponse<T>` | Rejection value: an `Error` with `{ reason: ApiErrorReason; status: number; response: T \| null }` |
+| `ApiErrorReason` | Why a request failed: `'http' \| 'network' \| 'timeout' \| 'abort' \| 'invalid'` |
+| `ApiConfig` | Argument of `ServerAPI.configure()`: `{ baseURL?, headers?, timeout? }` |
+| `ApiHeaders` | Request headers object; `null` and `undefined` values are skipped |
+| `ApiRequestOptions` | Last argument of every `ServerAPI` method: `{ headers?, signal?, timeout? }` |
+| `ApiPostOptions` | Last argument of `ServerAPI.post()`: `ApiRequestOptions` and `{ keepalive? }` |
+| `ApiFileOptions` | Last argument of `ServerAPI.file()`: `ApiRequestOptions` and `{ onProgress? }` |
 | `FormatNumberOptions` | Options for `Anu.Intl.formatNumber` — `Intl.NumberFormatOptions` plus an optional `locale` |
+| `FormatDateOptions` | Options for `Anu.Intl.formatDate` — `Intl.DateTimeFormatOptions` plus an optional `locale` |
 | `ParseNumberOptions` | Options for `Anu.Intl.parseNumber` — `{ locale?: string }` |
 | `RouteMatch` | Route-match result `{ path, url, isExact, params }` — passed to a `Route`'s `component`/`render`, returned by `Anu.History.matchPath` |
 | `RouterMode` | Router mode union — `'history' \| 'hash'` |
-| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
+| `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string; scroll: boolean }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
+| `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
+| `AnulyticsEventType` | Event types for the `events` prop of `Anu.Anulytics.Provider`: `'initialization' \| 'navigation' \| 'userAction' \| 'stateChange' \| 'pageLeave'` |
 
 #### Library development scripts
 
@@ -219,6 +228,37 @@ npm run test:coverage   # Run Jest and generate a coverage report
 ```
 
 <br>
+<hr>
+
+<h2 id="analytics-privacy">Analytics and privacy</h2>
+
+Tracking is off until `enabled` is `true`, so the application can wait for the visitor's consent and respect a later withdrawal. While it is off, nothing is sent or stored. `events` limits the event types; without it, all of them are sent.
+
+While tracking is on, every dispatched action sends an event with the action type, the time and the path. No action data is sent unless you list it in `trackedActions`, and the store state is never sent:
+
+```jsx
+<Anu.Anulytics.Provider
+    enabled={consentGiven}
+    events={['navigation', 'userAction', 'stateChange']}
+    analyticsUrl="/analytics"
+    onSuccess={handleSuccess}
+    onFail={handleFail}
+    trackedActions={{ 'form/select': ['formId', 'payload.patternId'] }}
+>
+    <App />
+</Anu.Anulytics.Provider>
+```
+
+The key is the action type, the value is a list of fields of the action. A dot reads a nested field.
+
+Events are sent together as a JSON array: when 10 are waiting (`batchSize`), 5 seconds after the first one (`batchInterval`), or when the page is hidden.
+
+Automated browsers (`navigator.webdriver`, Cypress and similar) send no events. End-to-end tests of the analytics itself can switch this filter off with the `trackBots` prop.
+
+`Anu.Anulytics.trackEvent(event, props)` sends neither the value of the field nor the key code. Pass a needed value in `props`. `props` is sent unchanged, so do not put personal data in it.
+
+**Breaking changes:** tracking used to start on mount; now it needs `enabled`. `startDate` is the start of tracking instead of the page load. Earlier versions also sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields. Automated browsers send no events of any type unless `trackBots` is set. `navigation` events include back and forward, and no longer contain the query string. The analytics endpoint now receives an array of events instead of a single event object.
+
 <hr>
 
 <h2 id="testing">Testing</h2>

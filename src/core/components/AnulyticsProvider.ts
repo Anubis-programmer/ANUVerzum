@@ -10,57 +10,183 @@ const EventTypes = {
     PAGE_LEAVE: 'pageLeave'
 } as const;
 
+export type AnulyticsEventType = (typeof EventTypes)[keyof typeof EventTypes];
+
 type UserActionEvent = {
     type: string;
-    keyCode?: number | null;
     pageX?: number;
     pageY?: number;
     target?: {
         id?: string;
         name?: string;
         nodeName?: string;
-        value?: string;
     };
 };
 
-const AnulyticsState = (() => {
-    const startDate = new Date().getTime();
-    let _anulyticsInstanceExist = false;
-    let _analyticsUrl = '';
-    let _onSuccess: (response: any) => void = () => {};
-    let _onFail: (status: number) => void = () => {};
-    let _user: Record<string, any> = {};
+const DEFAULT_BATCH_SIZE = 10;
+const DEFAULT_BATCH_INTERVAL = 5000;
 
-    const send = (event: Record<string, any>, extra?: Record<string, any>): void => {
-        ServerAPI.post(_analyticsUrl, { startDate, user: _user, ...event, ...(extra || {}) })
-            .then(({ response }) => _onSuccess(response))
-            .catch(({ status }) => _onFail(status));
+type TrackedActions = Record<string, string[]>;
+
+type QueuedEvent = { eventType: AnulyticsEventType; body: Record<string, any> };
+
+export interface AnulyticsProviderProps extends Props {
+    analyticsUrl: string;
+    enabled?: boolean;
+    events?: AnulyticsEventType[];
+    userData?: Record<string, any>;
+    onSuccess: (response: any) => void;
+    onFail: (status: number) => void;
+    trackedActions?: TrackedActions;
+    trackBots?: boolean;
+    batchSize?: number;
+    batchInterval?: number;
+}
+
+const hasOwn = (value: unknown, key: string): value is Record<string, any> =>
+    typeof value === 'object' && value !== null && Object.prototype.hasOwnProperty.call(value, key);
+
+const readField = (action: Record<string, any>, path: string): unknown =>
+    path.split('.').reduce<unknown>((value, key) => (hasOwn(value, key) ? value[key] : undefined), action);
+
+const pickTrackedFields = (
+    action: Record<string, any>,
+    trackedActions: TrackedActions
+): Record<string, unknown> | null => {
+    const paths = hasOwn(trackedActions, action.type) ? trackedActions[action.type] : [];
+    const picked: Record<string, unknown> = {};
+
+    paths.forEach((path: string) => {
+        const value = readField(action, path);
+
+        if (value !== undefined) {
+            picked[path] = value;
+        }
+    });
+
+    return Object.keys(picked).length > 0 ? picked : null;
+};
+
+const _isBot = (): boolean =>
+    !!(
+        (window as any).phantom ||
+        (window as any)._phantom ||
+        (window as any).__nightmare ||
+        window.navigator.webdriver ||
+        (window as any).Cypress
+    );
+
+const AnulyticsState = (() => {
+    let _provider: { props: AnulyticsProviderProps } | null = null;
+    let _startDate = 0;
+    let _queue: QueuedEvent[] = [];
+    let _timer: ReturnType<typeof setTimeout> | null = null;
+
+    const isTracked = (eventType: AnulyticsEventType): boolean => {
+        if (!_provider || _provider.props.enabled !== true) {
+            return false;
+        }
+
+        const { events, trackBots } = _provider.props;
+
+        if (trackBots !== true && _isBot()) {
+            return false;
+        }
+
+        return !events || events.indexOf(eventType) > -1;
+    };
+
+    const takeQueue = (): QueuedEvent[] => {
+        const queue = _queue;
+        _queue = [];
+
+        if (_timer !== null) {
+            clearTimeout(_timer);
+            _timer = null;
+        }
+
+        return queue;
+    };
+
+    const flush = (): void => {
+        const events = takeQueue().filter(({ eventType }) => isTracked(eventType));
+
+        if (!_provider || events.length === 0) {
+            return;
+        }
+
+        const { analyticsUrl, onSuccess, onFail } = _provider.props;
+
+        ServerAPI.post(
+            analyticsUrl,
+            events.map(({ body }) => body),
+            { keepalive: true }
+        )
+            .then(({ response }) => onSuccess(response))
+            .catch(({ status }) => onFail(status));
+    };
+
+    const enqueue = (eventType: AnulyticsEventType, event: Record<string, any>, extra?: Record<string, any>): void => {
+        if (!_provider || !isTracked(eventType)) {
+            return;
+        }
+
+        const body = { startDate: _startDate, user: _provider.props.userData || {}, [eventType]: event, ...extra };
+
+        try {
+            _queue.push({ eventType, body: JSON.parse(JSON.stringify(body)) });
+        } catch (error) {
+            console.error('Anulytics event dropped, it cannot be sent as JSON:', (error as Error).message);
+        }
+    };
+
+    const send = (eventType: AnulyticsEventType, event: Record<string, any>): void => {
+        enqueue(eventType, event);
+
+        if (!_provider || _queue.length === 0) {
+            return;
+        }
+
+        const { batchSize = DEFAULT_BATCH_SIZE, batchInterval = DEFAULT_BATCH_INTERVAL } = _provider.props;
+
+        if (document.visibilityState === 'hidden' || _queue.length >= batchSize) {
+            flush();
+        } else if (_timer === null) {
+            _timer = setTimeout(flush, batchInterval);
+        }
     };
 
     return {
-        getAnulyticsInstanceExist: (): boolean => _anulyticsInstanceExist,
-        setAnulyticsInstanceExist: (instanceExist: boolean): void => {
-            _anulyticsInstanceExist = instanceExist;
+        isTracked,
+        start: (provider: { props: AnulyticsProviderProps }): void => {
+            flush();
+            _provider = provider;
+            _startDate = new Date().getTime();
+
+            send(EventTypes.INITIALIZATION, {
+                eventType: window.location.pathname,
+                timestamp: _startDate,
+                properties: {}
+            });
         },
-        setConfig: (url: string, onSuccess: (response: any) => void, onFail: (status: number) => void): void => {
-            _analyticsUrl = url;
-            _onSuccess = onSuccess;
-            _onFail = onFail;
+        stop: (provider: { props: AnulyticsProviderProps } | null = _provider): void => {
+            if (_provider === provider) {
+                takeQueue();
+                _provider = null;
+            }
         },
-        setUser: (user: Record<string, any> | null | undefined): void => {
-            _user = user || {};
-        },
-        getStartDate: (): number => startDate,
-        sendEvent: (key: string, val: Record<string, any>, extra?: Record<string, any>): void => {
-            send({ [key]: val }, extra);
+        sendEvent: send,
+        flush,
+        sendPageLeave: (event: Record<string, any>, extra: Record<string, any>): void => {
+            enqueue(EventTypes.PAGE_LEAVE, event, extra);
+            flush();
         },
         trackEvent: (
             {
                 type,
-                keyCode = null,
                 pageX = 0,
                 pageY = 0,
-                target: { id = '', name = '', nodeName = '', value = '' } = {}
+                target: { id = '', name = '', nodeName = '' } = {}
             }: UserActionEvent,
             rawProps: unknown
         ): void => {
@@ -71,54 +197,36 @@ const AnulyticsState = (() => {
                     ? (rawProps as Record<string, any>)
                     : null;
 
-            send({
-                [EventTypes.USER_ACTION]: {
-                    eventType: type,
-                    timestamp: new Date().getTime(),
-                    properties: {
-                        id,
-                        keyCode,
-                        name,
-                        nodeName,
-                        value,
-                        pageX,
-                        pageY,
-                        scrollTop,
-                        scrollLeft,
-                        url: window.location.pathname,
-                        props
-                    }
+            send(EventTypes.USER_ACTION, {
+                eventType: type,
+                timestamp: new Date().getTime(),
+                properties: {
+                    id,
+                    name,
+                    nodeName,
+                    pageX,
+                    pageY,
+                    scrollTop,
+                    scrollLeft,
+                    url: window.location.pathname,
+                    props
                 }
             });
         },
-        trackStateChange: (
-            prevState: Record<string, any>,
-            action: Record<string, any>,
-            nextState: Record<string, any>
-        ): void => {
-            send({
-                [EventTypes.STATE_CHANGE]: {
-                    eventType: action['type'],
-                    timestamp: new Date().getTime(),
-                    properties: {
-                        url: window.location.pathname,
-                        prevState,
-                        action,
-                        nextState
-                    }
+        trackStateChange: (action: Record<string, any>): void => {
+            const trackedFields = pickTrackedFields(action, _provider?.props.trackedActions || {});
+
+            send(EventTypes.STATE_CHANGE, {
+                eventType: action.type,
+                timestamp: new Date().getTime(),
+                properties: {
+                    url: window.location.pathname,
+                    ...(trackedFields ? { action: trackedFields } : {})
                 }
             });
         }
     };
 })();
-
-const _isBot: boolean = !!(
-    (window as any).phantom ||
-    (window as any)._phantom ||
-    (window as any).__nightmare ||
-    window.navigator.webdriver ||
-    (window as any).Cypress
-);
 
 const _isInstalled = (): boolean => {
     if ((window.navigator as any).standalone) {
@@ -133,73 +241,68 @@ const _isInstalled = (): boolean => {
 };
 
 export const trackEvent = (event: UserActionEvent, props?: unknown): void => {
-    if (AnulyticsState.getAnulyticsInstanceExist()) {
+    if (AnulyticsState.isTracked(EventTypes.USER_ACTION)) {
         AnulyticsState.trackEvent(event, props);
     }
 };
 
-export const trackStateChange = (
-    prevState: Record<string, any>,
-    action: Record<string, any>,
-    nextState: Record<string, any>
-): void => {
-    if (AnulyticsState.getAnulyticsInstanceExist()) {
-        AnulyticsState.trackStateChange(prevState, action, nextState);
+export const trackStateChange = (action: Record<string, any>): void => {
+    if (AnulyticsState.isTracked(EventTypes.STATE_CHANGE)) {
+        AnulyticsState.trackStateChange(action);
     }
 };
 
-export const trackRouteChange = (path?: string): void => {
-    if (AnulyticsState.getAnulyticsInstanceExist()) {
-        const url = path || window.location.pathname;
-
+export const trackRouteChange = (path: string): void => {
+    if (AnulyticsState.isTracked(EventTypes.NAVIGATION)) {
         AnulyticsState.sendEvent(EventTypes.NAVIGATION, {
-            eventType: url,
+            eventType: path.split(/[?#]/)[0] || '/',
             timestamp: new Date().getTime(),
             properties: {}
         });
     }
 };
 
-export interface AnulyticsProviderProps extends Props {
-    analyticsUrl: string;
-    userData?: Record<string, any>;
-    onSuccess: (response: any) => void;
-    onFail: (status: number) => void;
-}
-
 class AnulyticsProvider extends Component<AnulyticsProviderProps> {
+    private isStarted = false;
+
     constructor(props: AnulyticsProviderProps) {
         super(props);
         this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
     }
 
     componentDidMount(): void {
-        const { analyticsUrl, userData, onSuccess, onFail } = this.props;
-        AnulyticsState.setConfig(analyticsUrl, onSuccess, onFail);
-        AnulyticsState.setUser(userData || null);
-        AnulyticsState.setAnulyticsInstanceExist(true);
-
-        AnulyticsState.sendEvent(EventTypes.INITIALIZATION, {
-            eventType: window.location.pathname,
-            timestamp: AnulyticsState.getStartDate(),
-            properties: {}
-        });
+        this.syncTracking(this.props.enabled === true);
 
         document.addEventListener('visibilitychange', this.handleVisibilityChange, {
             passive: true
         });
     }
 
-    componentWillUnmount(): void {
-        document.removeEventListener('visibilitychange', this.handleVisibilityChange as EventListener);
-        AnulyticsState.setAnulyticsInstanceExist(false);
+    componentDidUpdate(): void {
+        this.syncTracking(this.props.enabled === true);
     }
 
-    handleVisibilityChange(): void {
-        if (_isBot) {
+    componentWillUnmount(): void {
+        document.removeEventListener('visibilitychange', this.handleVisibilityChange as EventListener);
+        AnulyticsState.flush();
+        this.syncTracking(false);
+    }
+
+    private syncTracking(enabled: boolean): void {
+        if (enabled === this.isStarted) {
             return;
         }
 
+        this.isStarted = enabled;
+
+        if (enabled) {
+            AnulyticsState.start(this);
+        } else {
+            AnulyticsState.stop(this);
+        }
+    }
+
+    handleVisibilityChange(): void {
         if (document.visibilityState === 'hidden') {
             const url = window.location.pathname;
             let ua: { userAgent: any; mobile: boolean; platform: string };
@@ -216,8 +319,7 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
                 };
             }
 
-            AnulyticsState.sendEvent(
-                EventTypes.PAGE_LEAVE,
+            AnulyticsState.sendPageLeave(
                 {
                     eventType: url,
                     timestamp: new Date().getTime(),
@@ -225,7 +327,7 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
                 },
                 {
                     system: {
-                        referrer: document.referrer || null,
+                        referrer: document.referrer.split(/[?#]/)[0] || null,
                         innerWidth: window.innerWidth,
                         isMobileAppInstalled: _isInstalled(),
                         userAgentData: ua
@@ -250,6 +352,6 @@ export const __testing = {
             return;
         }
 
-        AnulyticsState.setAnulyticsInstanceExist(false);
+        AnulyticsState.stop();
     }
 };

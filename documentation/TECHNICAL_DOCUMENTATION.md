@@ -56,8 +56,11 @@
         <li><a href="#path-matching">Path matching</a></li>
         <li><a href="#route-param-registry">The current-match registry — <code>getRouteParams</code></a></li>
         <li><a href="#history-observation-api">The public observation API — <code>getCurrentPath</code>, <code>subscribe</code>, <code>matchPath</code>, <code>getConfig</code></a></li>
+        <li><a href="#navigation-tracking">Navigation tracking</a></li>
+        <li><a href="#scroll-handling">Scroll handling — <code>src/core/scroll.ts</code></a></li>
         <li><a href="#route-link-redirect">Route, Link, Redirect components</a></li>
     </ul>
+    <li><a href="#head">Page title and description — <code>src/core/components/Head.ts</code></a></li>
     <li><a href="#store">State Management — <code>src/store/store.ts</code></a></li>
     <ul>
         <li><a href="#createstore">The <code>createStore()</code> function</a></li>
@@ -80,6 +83,7 @@
         <li><a href="#format-message">The <code>formatMessage()</code> utility</a></li>
         <li><a href="#abbreviate-number">The <code>abbreviateNumber()</code> utility</a></li>
         <li><a href="#format-number">The <code>formatNumber()</code> and <code>parseNumber()</code> utilities</a></li>
+        <li><a href="#format-date">The <code>formatDate()</code> utility</a></li>
     </ul>
     <li><a href="#feature-flags">Feature Flags — <code>src/core/components/Feature.ts</code></a></li>
     <li><a href="#anulytics">Analytics — <code>src/core/components/AnulyticsProvider.ts</code></a></li>
@@ -93,6 +97,7 @@
     <ul>
         <li><a href="#xhr-internals">XHR internals</a></li>
         <li><a href="#url-resolution">URL resolution and base URL</a></li>
+        <li><a href="#request-headers">Request headers</a></li>
         <li><a href="#http-methods">HTTP method implementations</a></li>
     </ul>
     <li><a href="#utilities">Utilities — <code>src/misc/utils.ts</code></a></li>
@@ -144,6 +149,7 @@ src/
 │   ├── elements.ts                  ← Virtual DOM types and createElement()
 │   ├── reconciler.ts                ← Fiber engine, render(), scheduleUpdate()
 │   ├── domUtils.ts                  ← Real DOM creation and property diffing
+│   ├── scroll.ts                    ← Scroll position handling for the router (opt-in)
 │   ├── lazy.ts                      ← lazy() async component loader (code-splitting)
 │   ├── memo.ts                      ← memo() function-component render bail-out
 │   └── components/
@@ -151,6 +157,7 @@ src/
 │       ├── PureComponent.ts         ← Component subclass with shallow-compare shouldComponentUpdate
 │       ├── Fragment.ts              ← Wrapper-free child rendering
 │       ├── Context.ts               ← createContext() factory
+│       ├── Head.ts                 ← Page title and description
 │       ├── History.ts               ← Client-side routing
 │       ├── Connector.ts             ← Redux-style store bindings (connect HOC)
 │       ├── Intl.ts                  ← Internationalization
@@ -210,6 +217,7 @@ const Anu = {
     Fragment,
     render,
     Feature,
+    Head,
     History: { ...History, goTo },
     Intl,
     Connector,
@@ -227,15 +235,17 @@ Individual named exports are also provided for tree-shaking friendliness and dir
 // Value exports
 export { Component, Fragment, createElement, createRef, createPortal, createContext, render, goTo };
 export { AnulyticsProvider, trackEvent };
-export { store, ServerAPI, Utils, Connector, Feature, History, Intl };
+export type { AnulyticsEventType };
+export { store, ServerAPI, Utils, Connector, Feature, Head, History, Intl };
 
 // Type-only exports
 export type { AnuElement, AnuChild, AnuNode, AnuCSSProperties, Props, Ref, FunctionComponent, ElementType };
 export type { ContextValue, ConsumerProps };
 export type { Action, ThunkAction, Dispatch, Reducer, MiddlewareAPI, Middleware,
               Store, SelectorFn, CreateSelectorFn };
-export type { ApiSuccessResponse, ApiErrorResponse };
-export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions };
+export type { ApiSuccessResponse, ApiErrorResponse, ApiErrorReason, ApiConfig, ApiHeaders, ApiRequestOptions, ApiPostOptions, ApiFileOptions };
+export type { AbbreviateNumberOptions, FormatNumberOptions, FormatDateOptions, ParseNumberOptions };
+export type { HeadProps };
 export type { RouteMatch, RouterMode, RouterConfig, HistoryListener };
 ```
 
@@ -946,12 +956,12 @@ ANUVerzum implements client-side routing using the browser's History API (`pushS
 ```typescript
 type RouterMode = 'history' | 'hash';
 
-const config: RouterConfig = { mode: 'history', basename: '' };
+const config: RouterConfig = { mode: 'history', basename: '', scroll: false };
 
-const configure = (options: { mode?: RouterMode; basename?: string }): void;
+const configure = (options: Partial<RouterConfig>): void;
 ```
 
-`Anu.History.configure({ mode, basename })` mutates a module-level `config` singleton (call it once at app startup, before the first render). Both options are independent and compose:
+`Anu.History.configure({ mode, basename, scroll })` mutates a module-level `config` singleton (call it once at app startup, before the first render). Both options are independent and compose:
 
 - **`mode`** — `'history'` (default) navigates via `pushState`/`replaceState` over `location.pathname`; `'hash'` navigates over `location.hash` (`#/foo`) so the app works on a static host (e.g. GitHub Pages) where a hard refresh or shared deep link would otherwise 404 at the server.
 - **`basename`** — a base-path prefix for apps not served from the domain root (e.g. `/<repo>` on GitHub Pages project sites). It is normalized (leading slash forced, trailing slash stripped, `/` treated as empty), then **stripped** from the read location before matching and **prepended** to every generated `href` / navigation target.
@@ -965,7 +975,7 @@ const getCurrentPath = (): string => stripBasename(getRawLocation());
 const buildHref = (to: string): string;
 ```
 
-`getRawLocation` reads `location.pathname` in history mode and `location.hash.slice(1)` (defaulting to `/`) in hash mode. In hash mode `basename` applies **inside** the fragment (`#/<basename>/foo`); the pathname is left to the static host. `navigate(to, replace)` (the unified replacement for the old `historyPush`/`historyReplace`) emits `trackRouteChange(to)`, writes `buildHref(to)` via `pushState`/`replaceState`, then `setState()`s every registered instance.
+`getRawLocation` reads `location.pathname` in history mode and the fragment (defaulting to `/`) in hash mode. The fragment is cut at the first `?` or `#`, because `location.pathname` has no query string either: `#/one?x=1` matches the route `/one` just as `/one?x=1` does in history mode. In hash mode `basename` applies **inside** the fragment (`#/<basename>/foo`); the pathname is left to the static host. `navigate(to, replace)` (the unified replacement for the old `historyPush`/`historyReplace`) writes `buildHref(to)` via `pushState`/`replaceState`, then `setState()`s every registered instance.
 
 <h3 id="global-instances-registry">Global instance registry</h3>
 
@@ -998,7 +1008,15 @@ const matchPath = (
 - A root pattern (`/`, no segments) compiles to `^/?$` (exact) or `^/` (matches anything).
 - The suffix is `/?$` when `exact`, otherwise the **segment-boundary lookahead** `(?=/|$)`. This is the key change from the old literal-prefix matcher: a non-exact `/users` still matches `/users/42` but no longer matches `/usersxyz`.
 
-`matchPath` runs the compiled regex against `pathname`, then zips `keys` against the regex capture groups (skipping groups that did not participate, e.g. an absent optional or empty splat) to build `params`. If `path` is absent the route always matches (`{ path: null, url: pathname, isExact: true, params: {} }`). The returned `RouteMatch` — `{ path, url, isExact, params }` — is passed to the `component` (`createElement(component, { match })`) or `render({ match })` prop. `isExact` is `pathname === url`.
+`matchPath` runs the compiled regex against the normalized `pathname`, then zips `keys` against the regex capture groups (skipping groups that did not participate, e.g. an absent optional or empty splat) to build `params`. If `path` is absent the route always matches (`{ path: null, url: pathname, isExact: true, params: {} }`). The returned `RouteMatch` — `{ path, url, isExact, params }` — is passed to the `component` (`createElement(component, { match })`) or `render({ match })` prop. `isExact` is `pathname === url`.
+
+**Encoding.** The browser reports the path percent-encoded, but a route may be written as `/forma/kancsó` or `/forma/kancs%C3%B3`. `normalizeSegment` decodes a segment and encodes it again, so every spelling of the same segment becomes the same text. `compilePath` applies it to the literal segments, and `normalizePath` applies it to every segment of the path before the regex runs. This order matters:
+
+- The path is split into segments before decoding, so an encoded slash (`%2F`) stays part of its parameter and never creates a segment.
+- `decodeSegment` returns the raw text if `decodeURIComponent` throws, so a malformed value such as `%E0%A4%A` arrives unchanged.
+- Captures come from the normalized path and are decoded once: `%2541` gives `%41`, not `A`.
+
+A splat is decoded segment by segment and joined with `/`, so an encoded slash inside it can no longer be told apart. `match.url` is cut from the original `pathname`, so it stays encoded and can be used as a link target. `getCurrentPath()` also returns the encoded path. `stripBasename` compares normalized values, so `basename` may contain accented characters too.
 
 <h3 id="route-param-registry">The current-match registry — <code>getRouteParams</code></h3>
 
@@ -1033,6 +1051,43 @@ History.matchPath(path: string, options?: { exact?: boolean }): RouteMatch | nul
 - **`matchPath`** (internally `matchCurrentPath`) is the private `matchPath` with `pathname` defaulted to `getCurrentPath()` — "does this pattern match where we are now?" — with the same `:param` / `:param?` / `*` / segment-boundary semantics as `Route`, so consumers never re-implement a subtly different matcher.
 - **`getConfig`** returns a `Readonly<RouterConfig>` **copy** (mutating it changes nothing); useful for building hrefs the way `buildHref` does.
 
+<h3 id="navigation-tracking">Navigation tracking</h3>
+
+Every route change reaches Anulytics through `trackLocation`, which reports `getCurrentPath()`. `navigate()` calls it after the URL has changed. Back, forward and edited fragments arrive at `handleBrowserNavigation`, one module-level listener for `popstate` and `hashchange`, independent of how many `Route`s or subscribers exist.
+
+`lastHref` holds the last URL seen, and decides what is not a new navigation:
+
+- A `hashchange` with an unchanged URL is skipped, because the `popstate` of the same navigation has already been tracked. In hash mode browsers fire both.
+- In history mode, a URL that differs only in its fragment is skipped: it is a jump to an anchor on the same page, not a route change. A repeated click on the same anchor does not change the URL at all, but the browser gives the entry a `null` state, which tells it apart from the entries of the router.
+
+A `popstate` is tracked even if the URL is the same, since going back between two entries with the same URL is a navigation. If the application calls `history.pushState` or `replaceState` directly, `lastHref` does not follow it, so the next anchor jump may be reported as a navigation.
+
+`trackRouteChange` cuts everything from the first `?` or `#`, so the query string is never sent. The path is the one the browser reports after the navigation: relative to `basename` and percent-encoded.
+
+<h3 id="scroll-handling">Scroll handling — <code>src/core/scroll.ts</code></h3>
+
+Off by default; `configure({ scroll: true })` calls `scroll.enable()`. While it is off, the module adds no listener, `history.state` stays `{}` and `history.scrollRestoration` is not touched.
+
+**Entries.** Each history entry carries a random key in `history.state.__anuScrollKey`, and `positions` maps the key to a scroll position. `replace` keeps the key, so it keeps the position. A `scroll` listener updates the position of the current entry continuously, because on a native anchor click Firefox has already scrolled when `popstate` fires. An entry also gets its position when it gets its key, so a page that was never scrolled has one too. On `pagehide` the positions go to `sessionStorage`, so they survive a reload and a return from another site. `scrollRestoration` is `'manual'` while the module is enabled.
+
+**Moving.** `move(attempt)` runs `attempt` on every animation frame, starting with the next one, by which time a normal render has finished. It ends when:
+
+- the position has held for `SETTLED_FRAMES` (5) frames. One frame is not enough: the old page may still be there and be tall enough, before a shorter loading state replaces it;
+- `TIME_LIMIT` (3000 ms) has passed. If the page is still too short for the position, it scrolls as far as it can, as the browser would;
+- the visitor acts (`wheel`, `touchmove`, `keydown`, `mousedown`), or the page moves away from the reached position although it is still tall enough, which means someone else scrolled.
+
+`moveToPosition` waits without moving while the page is too short. `moveToFragment` waits at the top until an element with the decoded or the raw `id` exists. Positions are not recorded during a move, so leaving a page before its restoration ends does not overwrite the position to restore. `behavior: 'instant'` keeps a `scroll-behavior: smooth` style from animating the jump.
+
+During a move, `overflow-anchor: none` is set on the root element, and `stop()` puts the earlier inline value back. Otherwise, when the content is replaced after the position was reached, the scroll anchoring of the browser shifts the page, and the move would take that for the scrolling of someone else and stop. jsdom has no layout and does not know this property, so the tests only check that it is set and put back; the effect was verified in Chrome and Firefox.
+
+An entry without a key was not created by the router. In history mode the page is not moved (a native anchor jump, or `pushState` called by the application). In hash mode it is an edited fragment, so it counts as a new page.
+
+**State changed by the application.** A direct `history.replaceState` can remove the key, and a direct `pushState` creates an entry without one. The two cannot be told apart afterwards, so `savePosition` gives such an entry a new key in both cases; reusing the old key after a `pushState` would overwrite the position of the previous entry. This happens at the next scroll, router navigation or `pagehide`. Limits:
+
+- if the visitor leaves the entry with the back or forward button before any of these, its position is lost;
+- if the application copies `history.state` into its own `pushState`, the two entries share one key and one position;
+- a state that is not a plain object (a string or an array, for example) cannot hold the key. It is left as it is, and the position of that entry is not stored.
+
 <h3 id="route-link-redirect">Route, Link, Redirect components</h3>
 
 **`HistoryRoute`**
@@ -1056,6 +1111,19 @@ Renders nothing (`return null`), but fires `historyPush` or `historyReplace` in 
 <br>
 <hr>
 
+<h2 id="head">Page title and description — <code>src/core/components/Head.ts</code></h2>
+
+`Head` is a class component that renders `null` and writes `document.title` and `<meta name="description">` from its lifecycles. It does not know about `History`: a route change mounts, updates or unmounts the `Head` of the page, and that is enough for `Link`, `goTo` and back/forward navigation.
+
+Every mounted instance is kept in the module-level `mounted` array in mount order. `applyField` resolves each field separately: the last mounted instance with a non-nullish value wins, so an inner `Head` with only a `title` keeps the `description` of an outer one. An update does not change the position of an instance. `componentDidMount` runs in document order within one commit, so a default `Head` belongs before the page content.
+
+`originals` stores the value a field had before the first write. When no mounted instance sets the field any more, that value is written back, and a tag that did not exist before is removed.
+
+The `meta` tag is looked up by `name`, ignoring case, so a tag sent by the server is updated in place. Values are written through `document.title` and `setAttribute`, never parsed as HTML.
+
+<br>
+<hr>
+
 <h2 id="store">State Management — <code>src/store/store.ts</code></h2>
 
 The Store module provides a Redux-compatible state container. It is intentionally modelled after Redux's API surface so that patterns and mental models transfer directly.
@@ -1075,7 +1143,7 @@ The store maintains three pieces of private state:
 - `_currentState` — the current state value.
 - `_subscribers` — an array of listener functions called after every dispatch.
 
-**The core dispatch** validates the action (must be a plain object with a `type` string), runs it through the reducer, and calls every subscriber. It also calls `trackStateChange` from `AnulyticsProvider` to automatically record every state mutation as an analytics event.
+**The core dispatch** validates the action (must be a plain object with a `type` string), runs it through the reducer, and calls every subscriber. It also calls `trackStateChange` from `AnulyticsProvider` to automatically record every dispatched action type as an analytics event.
 
 **Middleware wiring:** If a `middleware` argument is provided, the store replaces `store.dispatch` with `middleware({ dispatch, getState })(_coreDispatch)`. The `dispatch` reference passed into the middleware always delegates to the final `store.dispatch`, which means middleware can call each other through the chain.
 
@@ -1149,7 +1217,7 @@ export interface CreateSelectorFn {
 
 <h3 id="analytics-integration">Analytics integration</h3>
 
-The store is wired to Anulytics at the `_coreDispatch` level. After every successful dispatch, `trackStateChange(prevState, action, nextState)` is called automatically. This means every action dispatched through the store is recorded as a `stateChange` analytics event with no additional code in the consumer application — as long as `AnulyticsProvider` is mounted.
+The store is wired to Anulytics at the `_coreDispatch` level. After every successful dispatch, `trackStateChange(action)` is called automatically, so every action dispatched through the store is recorded as a `stateChange` analytics event as long as `AnulyticsProvider` is mounted and enabled. The store passes only the action, never its state, and Anulytics sends only the fields listed in `trackedActions`.
 
 <br>
 <hr>
@@ -1326,6 +1394,26 @@ const parseNumber  = (text: string, options: ParseNumberOptions = {}): number | 
 
 > **Build note:** `formatToParts` is typed under the `ES2018.Intl` library, which is included in `tsconfig.json`'s `lib` array. This affects type-checking only — Babel's emitted output is unchanged.
 
+<h3 id="format-date">The <code>formatDate()</code> utility</h3>
+
+```typescript
+export interface FormatDateOptions extends Intl.DateTimeFormatOptions {
+    locale?: string;
+    dateStyle?: 'full' | 'long' | 'medium' | 'short';
+    timeStyle?: 'full' | 'long' | 'medium' | 'short';
+}
+
+const formatDate = (value: Date | number | string, options: FormatDateOptions = {}): string;
+```
+
+Built on `globalThis.Intl.DateTimeFormat`, with the same `resolveLocale(locale)` as `formatNumber`. The Provider's `options` are number-format defaults, so they are not applied to dates. `dateStyle` and `timeStyle` are declared on the interface because the TypeScript libraries below `ES2020` do not know them.
+
+**Parsing.** `parseISODate` accepts only `YYYY-MM-DD`, optionally with `Thh:mm[:ss[.fraction]]` and an offset (`Z`, `+01:00`, or `+0100`, which is normalized because not every engine reads it). `new Date(string)` is not trusted with anything else: engines disagree on other formats, and V8 even reads `'hello 1'` as a date. `isCalendarDate` rejects days that do not exist, such as `2026-02-30`, which some engines roll over to March.
+
+**Date-only strings.** JavaScript reads `2026-12-29` as UTC midnight, so formatting it in a zone west of UTC would show the previous day. A date-only string is therefore always formatted with `timeZone: 'UTC'`, even if `options.timeZone` is given: it names a calendar day, not a point in time. A string with a time but no offset is local time, as in JavaScript.
+
+An invalid value returns `String(value)`. A `DateTimeFormat` error, such as an unknown time zone, is logged and degraded the same way.
+
 <br>
 <hr>
 
@@ -1387,46 +1475,48 @@ Because `Feature.Provider` is `ContextProvider` (not the typed `Provider`), prop
 
 <h2 id="anulytics">Analytics — <code>src/core/components/AnulyticsProvider.ts</code></h2>
 
-The Anulytics module tracks user interaction, navigation, and state change events and sends each event to a server endpoint immediately as a separate POST request.
+The Anulytics module tracks user interaction, navigation, and state change events and sends them to a server endpoint in batches, as a JSON array in one POST request.
 
 <h3 id="anulytics-state-singleton">The <code>AnulyticsState</code> singleton</h3>
 
-`AnulyticsState` is a module-level IIFE that holds the session's shared state and owns the `send` helper:
+`AnulyticsState` is a module-level IIFE. It stores no configuration of its own, only a reference to the provider that is currently tracking and the queue of waiting events:
 
 ```typescript
 const AnulyticsState = (() => {
-    const startDate = new Date().getTime();
-    let _analyticsUrl = '';
-    let _onSuccess: (response: any) => void = () => {};
-    let _onFail: (status: number) => void = () => {};
-    let _user: Record<string, any> = {};
+    let _provider: { props: AnulyticsProviderProps } | null = null;
+    let _startDate = 0;
+    let _queue: QueuedEvent[] = [];
+    let _timer: ReturnType<typeof setTimeout> | null = null;
 
-    const send = (event: Record<string, any>, extra?: Record<string, any>): void => {
-        ServerAPI.post(_analyticsUrl, { startDate, user: _user, ...event, ...(extra || {}) })
-            .then(({ response }) => _onSuccess(response))
-            .catch(({ status }) => _onFail(status));
-    };
-
-    return { setConfig, setUser, getStartDate, sendEvent, trackEvent, trackStateChange, ... };
+    return { isTracked, start, stop, flush, sendEvent, sendPageLeave, trackEvent, trackStateChange };
 })();
 ```
 
-`startDate` is captured when the module loads and is included in every POST as a session identifier. The singleton exposes:
+**Batching.** `enqueue` builds the event body and stores a JSON copy of it, so the time, `userData` and `props` are those of the moment of the event, even if the objects change later. An event that cannot be serialized (e.g. a circular reference) is dropped with a `console.error` and does not affect the application or the other events. `send` then calls `flush` when one of these is true:
 
-- `setConfig(url, onSuccess, onFail)` — stores the endpoint URL and response callbacks, called from `componentDidMount`.
-- `setUser(userData)` — stores user metadata included in every POST.
-- `getStartDate()` — returns the module-load timestamp, used for the `initialization` event.
-- `sendEvent(key, val, extra?)` — fires a POST for a raw event object; `extra` is merged at the top level (used to attach `system` to `pageLeave`).
-- `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object.
-- `trackStateChange(prevState, action, nextState)` — builds and sends a `stateChange` event (called automatically by the store).
+- `batchSize` events are waiting (10 by default);
+- `batchInterval` milliseconds have passed since the first waiting event (5000 by default);
+- the page is hidden, because no further event would trigger the sending before it closes.
 
-The `_anulyticsInstanceExist` flag gates all public tracking functions — they silently no-op if no `AnulyticsProvider` is mounted. The flag is set to `true` in `componentDidMount` after `setConfig`, guaranteeing `_analyticsUrl` is always populated before any event can be sent.
+`flush()` empties the queue, leaves out events whose type is no longer tracked, and posts the rest as one array in their original order. The body is always an array, even for one event. It reads `analyticsUrl`, `onSuccess` and `onFail` from the live props of the provider, and the callbacks run once per batch. The singleton exposes:
 
-Each POST body has the shape:
+- `isTracked(eventType)` — `true` only if a provider has started, its current `enabled` prop is exactly `true`, the browser is not automated (or `trackBots` is `true`), and `events` is missing or contains the type. It is checked both when an event is queued and when the batch is sent.
+- `start(provider)` — stores the provider, sets `_startDate` (sent as `startDate`, the session identifier) and sends the `initialization` event.
+- `stop(provider?)` — drops the waiting events and forgets the provider. A provider can only stop itself, not another one that has started since.
+- `sendEvent(eventType, event)` — queues one event.
+- `sendPageLeave(event, extra)` — queues the `pageLeave` event with `extra` (`system`) merged at its top level, then flushes the queue. The queue is flushed even if `pageLeave` itself is not tracked.
+- `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object. It reads the event type, the target's `id`, `name` and `nodeName`, and the pointer and scroll positions. It never reads `target.value` or `keyCode`, because that would record what the visitor types. `props` is sent unchanged.
+- `trackStateChange(action)` — builds and sends a `stateChange` event (called automatically by the store).
+
+**Privacy of `stateChange` events.** By default an event holds the action type (`eventType`), the time and the path (`properties.url`). `pickTrackedFields` adds `properties.action` only when `trackedActions` lists fields for that action type and at least one of them exists. The keys of that object are the listed paths (`{ 'payload.patternId': 3 }`). `readField` follows own properties only, so a missing field, a `null` parent or an inherited name such as `toString` is left out without an error. The previous and next state never reach this module.
+
+**Consent.** `enabled` is `false` by default. Because the reconciler updates `instance.props` before it renders, switching it to `false` blocks events already in the commit that brings the change, including those sent from a child's `componentDidUpdate`. Switching it to `true` takes effect in the provider's own lifecycle, so `initialization` is always the first event. While tracking is off, events are dropped instead of queued, and switching it off drops the waiting ones. A request that has already been sent is not aborted. `_startDate` is set at the start of tracking, not at module load, so the time before the consent is not recorded.
+
+Each POST body is an array of events with this shape:
 
 ```typescript
 {
-    startDate: number;           // module-load timestamp — session identifier
+    startDate: number;           // start of tracking — session identifier
     user: Record<string, any>;
     [eventKey]: {                // e.g. "userAction", "stateChange", "navigation"
         eventType: string;
@@ -1443,17 +1533,16 @@ Each POST body has the shape:
 class AnulyticsProvider extends Component<AnulyticsProviderProps>
 ```
 
-On mount (`componentDidMount`), it calls `setConfig`, sets user data, sets `_anulyticsInstanceExist` to `true`, sends the `initialization` event (using `getStartDate()` as the timestamp so it reflects the true module-load time), and registers a `visibilitychange` listener. On unmount, it removes the listener and resets `_anulyticsInstanceExist` to `false`.
+`componentDidMount` and `componentDidUpdate` both call `syncTracking`, which compares `enabled` with the instance's `isStarted` field and calls `AnulyticsState.start` or `stop` only when it changed. It also registers a `visibilitychange` listener on mount. On unmount, it removes the listener, sends the waiting events if tracking is enabled, and stops tracking. `render` returns the children in every case, so switching never remounts them.
 
 When `document.visibilityState === 'hidden'` (tab switch, minimize, browser close), the component sends a `pageLeave` event with system metadata as `extra`:
 
 ```typescript
-AnulyticsState.sendEvent(
-    EventTypes.PAGE_LEAVE,
+AnulyticsState.sendPageLeave(
     { eventType: url, timestamp: new Date().getTime(), properties: {} },
     {
         system: {
-            referrer: document.referrer || null,
+            referrer: document.referrer.split(/[?#]/)[0] || null,
             innerWidth: window.innerWidth,
             isMobileAppInstalled: _isInstalled(),
             userAgentData: ua
@@ -1461,6 +1550,10 @@ AnulyticsState.sendEvent(
     }
 );
 ```
+
+The query string and the fragment are cut from the referrer, because they can contain personal data or a token. A page of the same site is usually passed on by the browser with its full query string.
+
+Every batch goes with `keepalive: true`, so it survives the closing of the page. This matters for a full batch too: a click on a link to another site can be the event that fills it, and the browser would cancel a normal request.
 
 User agent data: prefers `navigator.userAgentData` (modern structured API) with fallback to the legacy `navigator.userAgent` string.
 
@@ -1471,16 +1564,17 @@ When `visibilityState` returns to `'visible'`, the component calls `this.setStat
 **Bot detection** checks for telltale global properties set by headless browser frameworks:
 
 ```typescript
-const _isBot: boolean = !!(
-    (window as any).phantom ||
-    (window as any)._phantom ||
-    (window as any).__nightmare ||
-    window.navigator.webdriver ||
-    (window as any).Cypress
-);
+const _isBot = (): boolean =>
+    !!(
+        (window as any).phantom ||
+        (window as any)._phantom ||
+        (window as any).__nightmare ||
+        window.navigator.webdriver ||
+        (window as any).Cypress
+    );
 ```
 
-If `_isBot` is true, `handleVisibilityChange` returns immediately without sending analytics. This prevents automated tests and crawlers from polluting the analytics dataset.
+`isTracked` calls it for every event, so nothing of any type is sent for automated browsers. This prevents automated tests and crawlers from polluting the analytics dataset. The `trackBots` prop of the provider switches the filter off; it exists for end-to-end tests of the analytics itself, and does not replace `enabled` or `events`.
 
 **PWA installation detection** checks whether the app is running in standalone mode — either via the non-standard `navigator.standalone` (iOS Safari) or the standardized `display-mode: standalone` media query:
 
@@ -1499,13 +1593,13 @@ These three functions are exported for use by other modules in the library:
 export const trackEvent = (event: UserActionEvent, props?: unknown): void;
 
 // Called automatically by the store on every dispatch
-export const trackStateChange = (prevState, action, nextState): void;
+export const trackStateChange = (action: Record<string, any>): void;
 
-// Called by historyPush / historyReplace in History.ts
-export const trackRouteChange = (path?: string): void;
+// Called by trackLocation in History.ts, for every route change
+export const trackRouteChange = (path: string): void;
 ```
 
-All three are gated by `AnulyticsState.getAnulyticsInstanceExist()` — no event is sent if `AnulyticsProvider` is not mounted.
+All three are gated by `AnulyticsState.isTracked()` — no event is sent unless an `AnulyticsProvider` is mounted, enabled and tracks that event type.
 
 <br>
 <hr>
@@ -1525,12 +1619,21 @@ const _setXHR = <T>(
 ): XMLHttpRequest
 ```
 
-Three event handlers are registered on every XHR:
-- `onerror` → `errorHandler({ status: 0, response: null })` — network-level failure.
-- `ontimeout` → same as `onerror` — request timed out.
-- `onload` → checks `XHR.status` against the known success (200–226), client error (400–418, 421–431, 451), and server error (500–511) lists. On success, attempts `JSON.parse(response)` with a fallback to `null` on invalid JSON. On error, calls `errorHandler` with the HTTP status code.
+Four event handlers are registered on every XHR:
+- `onerror` → `errorHandler` with the reason `network` — no response was received.
+- `ontimeout` → `errorHandler` with the reason `timeout`.
+- `onabort` → `errorHandler` with the reason `abort`; the `name` of this error is `AbortError`.
+- `onload` → any `XHR.status` in `200–299` is a success and every other status calls `errorHandler` with that status code and the reason `http`. Both paths pass the body through the shared `_parseBody` helper: `JSON.parse(response)`, with `null` for an empty body or invalid JSON (the latter is logged with `console.error`). The error body is typed through `ApiErrorResponse<T>`. There is no list of known codes, so a non-standard status (e.g. `419`) still settles the promise.
 
-A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout), as opposed to a real HTTP error code.
+Every rejection value is a real `Error` built by `_createError(reason, message, status, response)`, so generic code that checks `instanceof Error` or reads `message` works. `reason`, `status` and `response` are own enumerable properties, so handlers that destructure them work as well.
+
+`_request` wraps every method instead of a bare `new Promise`. If something throws before the request is sent (a `headers` function, an invalid URL, data that is not serializable), it keeps the original error and adds the reason `invalid`, `status: 0` and `response: null`. A `file()` call without a file has the same reason.
+
+**Timeout.** `_resolveTimeout` takes `options.timeout`, or the common `_timeout` set by `configure`. `0`, a negative value, `NaN` and `Infinity` mean no limit, which is the default. The XHR path sets `XHR.timeout`, and the keepalive path uses a timer with its own `AbortController`, because `fetch` has no timeout. The limit covers the whole request, including the upload of the body.
+
+A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout, abort, or a `file()` call without a file, which sends no request), as opposed to a real HTTP error code.
+
+Every method sends through `_send(XHR, options, body?)`, which handles `options.signal`. An already aborted signal throws the `AbortError` inside the promise executor, so the promise rejects and nothing is sent. The check runs right before `XHR.send()`, so it also covers a `headers` function that aborts the signal. Otherwise an `abort` listener calls `XHR.abort()`, and `onloadend` removes it, so a long-lived signal does not collect listeners.
 
 <h3 id="url-resolution">URL resolution and base URL</h3>
 
@@ -1540,34 +1643,55 @@ const _resolveURL = (url: string): string =>
     /^https?:\/\//.test(url) ? url : `${_baseURL}${url}`;
 ```
 
-The module holds a single `_baseURL` string (module-level, not per-request). `configure({ baseURL })` sets it, stripping any trailing slash. `_resolveURL` prepends `_baseURL` to relative URLs; absolute URLs (starting with `http://` or `https://`) pass through unchanged.
+The module holds a single `_baseURL` string (module-level, not per-request). `configure({ baseURL })` sets it, stripping any trailing slash. `configure()` changes only the fields it is given, like `History.configure()`. `_resolveURL` prepends `_baseURL` to relative URLs; absolute URLs (starting with `http://` or `https://`) pass through unchanged.
 
-`_trimUrlFromSpaces(url)` replaces whitespace characters with `_` before the URL is used — a defensive measure for URLs constructed via template literals.
+`_buildURL(url, params?)` is the single URL builder of all five methods. It calls `_resolveURL`, then:
+- drops the `#fragment`, which is never part of an HTTP request and would otherwise end up in the middle of the query;
+- percent-encodes whitespace only (a space becomes `%20`), so an already encoded URL is not encoded twice;
+- appends the URI-encoded `params` with `?`, or with `&` when the URL already has a query string (no separator is added after a trailing `?` or `&`).
+
+It runs inside the promise executor, so a value that cannot be encoded rejects the promise instead of throwing synchronously. The origin check for common headers uses the same built URL.
+
+<h3 id="request-headers">Request headers</h3>
+
+`configure({ headers })` stores common headers in the module-level `_headers`, as an object or a function. Every method also takes a last `options?: ApiRequestOptions` argument with per-request `headers`.
+
+`_collectHeaders(url, defaults, options)` runs after `XHR.open()` for each request and merges three sources in this order: the method's own defaults (`Content-type` for a JSON body), the common headers, the per-request headers. The result is a `Map` keyed by the lowercased name, so a later source replaces an earlier one regardless of case. This matters because `setRequestHeader` called twice with one name joins the values instead of replacing them. `null` and `undefined` values are skipped, so they never override a header.
+
+`_acceptsCommonHeaders(url)` decides whether the common headers apply: the origin of the final URL must equal `window.location.origin` or the origin of a non-empty `_baseURL`. Origins come from `new URL(url, document.baseURI)`, the same resolution XHR uses, so `//other.com/x` or a `baseURL` of `https://api.com` joined with `.other.com/x` counts as foreign. For a foreign origin a `headers` function is not called at all. If the function throws, nothing is sent and the promise rejects with that error.
+
+The check covers the requested URL only. Following redirects is up to the browser and cannot be observed through XHR beforehand.
+
+`file()` removes any `Content-Type` from the merged headers, because the browser must set it together with the multipart boundary.
 
 <h3 id="http-methods">HTTP method implementations</h3>
 
 Each method is implemented as a curried function that returns a Promise:
 
 ```typescript
-get<T>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>>
+get<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
 ```
-Query parameters are URI-encoded and appended as `?key=value&key=value`. Passes through `_resolveURL`.
+Query parameters are URI-encoded and appended by `_buildURL`.
 
 ```typescript
-post<T>(url: string, data: unknown): Promise<ApiSuccessResponse<T>>
-put<T>(url: string, data: unknown):  Promise<ApiSuccessResponse<T>>
+post<T>(url: string, data?: unknown, options?: ApiPostOptions): Promise<ApiSuccessResponse<T>>
+put<T>(url: string, data?: unknown, options?: ApiRequestOptions):  Promise<ApiSuccessResponse<T>>
 ```
-Body is `JSON.stringify(data)`. `Content-type: application/json; charset=utf-8` header is set. Returns immediately without sending if `data` is falsy.
+Both send through the shared `_sendJSON(XHR, url, body, options)` helper. Body is `JSON.stringify(data)` with the `Content-type: application/json; charset=utf-8` header. If `data` is `undefined` or `null`, the request is sent without a body and without that header. Other falsy values (`0`, `false`, `''`) are sent as JSON.
+
+**`keepalive`.** `post` with `options.keepalive` uses `fetch(url, { keepalive: true })` instead of XHR, because browsers cancel an XHR when the page closes. `fetch` was chosen over `navigator.sendBeacon`, which cannot send headers and so would lose a CSRF token. `_sendKeepAlive` shares `_buildURL`, `_collectHeaders`, `_jsonHeaders` and `_settle` with the XHR path, so the URL, headers, body, response and rejection values are the same. `_canKeepAlive` falls back to XHR when `fetch` or `Request.prototype.keepalive` is missing, or when the body does not fit into 64 KiB. Browsers apply that limit to all running keepalive requests together, so `_keepAliveBytes` counts the bodies of the unfinished ones. A rejected `fetch` is not repeated with XHR, because the limit and a network error look the same, and the server may have received the first request.
 
 ```typescript
-delete<T>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>>
+delete<T>(url: string, params?: Record<string, any>, options?: ApiRequestOptions): Promise<ApiSuccessResponse<T>>
 ```
 Identical to `get` in implementation, uses HTTP `DELETE`.
 
 ```typescript
-file<T>(url: string, files: File | File[], data?: Record<string, any>): Promise<ApiSuccessResponse<T>>
+file<T>(url: string, files: File | File[], data?: Record<string, any>, options?: ApiFileOptions): Promise<ApiSuccessResponse<T>>
 ```
-Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically.
+Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically. If `files` is missing or an empty array, no request is sent and the promise rejects with an `Error` that also carries `status: 0` and `response: null`, so handlers that destructure `{ status }` keep working.
+
+`options.onProgress` receives fractions from `XHR.upload.onprogress`. `_createProgressReporter` lets only rising values through. A fully sent body is not reported as `1`, because the server can still reject it: `1` is reported only for a `2xx` response, after the promise is resolved but before its `.then()` callbacks run. The upload listener is attached only when `onProgress` is given, because it forces a CORS preflight on cross-origin requests.
 
 <br>
 <hr>
@@ -1761,7 +1885,7 @@ Several modules maintain module-level state that must be reset between tests. Ra
 | `src/core/reconciler.ts` | `flushSync()`, `installSyncScheduler()`, `uninstallSyncScheduler()`, `resetGlobals()` | `updateQueue`, `componentLifecyclesQueue`, `nextUnitOfWork`, `pendingCommit`, `scheduleWork` |
 | `src/core/components/History.ts` | `reset()` | `instances: Component[]` registry, `routeMatches` map, `config` (mode/basename back to defaults) |
 | `src/core/components/Intl.ts` | `reset()` | `__messagesContext` module variable |
-| `src/core/components/AnulyticsProvider.ts` | `reset()` | `AnulyticsState.setAnulyticsInstanceExist(false)` |
+| `src/core/components/AnulyticsProvider.ts` | `reset()` | `AnulyticsState.stop()` |
 
 The guards ensure that in a production build none of these functions are callable — `process.env.NODE_ENV` is set to `'production'` by webpack's `DefinePlugin`, which allows dead-code elimination to strip the bodies at bundle time.
 

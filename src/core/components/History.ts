@@ -3,6 +3,7 @@ import { Component } from './Component';
 import { trackRouteChange } from './AnulyticsProvider';
 import { AnuElement, Props, ComponentConstructor, FunctionComponent } from '../elements';
 import { isNotNullish } from '../../misc/utils';
+import scroll from '../scroll';
 
 export interface RouteMatch {
     path: string | null;
@@ -54,9 +55,10 @@ export type RouterMode = 'history' | 'hash';
 export interface RouterConfig {
     mode: RouterMode;
     basename: string;
+    scroll: boolean;
 }
 
-const config: RouterConfig = { mode: 'history', basename: '' };
+const config: RouterConfig = { mode: 'history', basename: '', scroll: false };
 
 const normalizeBasename = (basename: string): string => {
     if (!basename || basename === '/') {
@@ -68,7 +70,9 @@ const normalizeBasename = (basename: string): string => {
     return prefixed.endsWith('/') ? prefixed.slice(0, -1) : prefixed;
 };
 
-const configure = (options: { mode?: RouterMode; basename?: string }): void => {
+const getFragment = (): string => window.location.href.split('#')[config.mode === 'hash' ? 2 : 1] || '';
+
+const configure = (options: Partial<RouterConfig>): void => {
     if (isNotNullish(options.mode)) {
         config.mode = options.mode;
     }
@@ -76,15 +80,37 @@ const configure = (options: { mode?: RouterMode; basename?: string }): void => {
     if (isNotNullish(options.basename)) {
         config.basename = normalizeBasename(options.basename);
     }
+
+    if (isNotNullish(options.scroll)) {
+        config.scroll = options.scroll;
+
+        if (options.scroll) {
+            scroll.enable(getFragment());
+        } else {
+            scroll.disable();
+        }
+    }
 };
 
 const getRawLocation = (): string => {
     if (config.mode === 'hash') {
-        return window.location.hash.slice(1) || '/';
+        return window.location.hash.slice(1).split(/[?#]/)[0] || '/';
     }
 
     return window.location.pathname;
 };
+
+const decodeSegment = (segment: string): string => {
+    try {
+        return decodeURIComponent(segment);
+    } catch {
+        return segment;
+    }
+};
+
+const normalizeSegment = (segment: string): string => encodeURIComponent(decodeSegment(segment));
+
+const normalizePath = (path: string): string => path.split('/').map(normalizeSegment).join('/');
 
 const stripBasename = (pathname: string): string => {
     const { basename } = config;
@@ -93,12 +119,15 @@ const stripBasename = (pathname: string): string => {
         return pathname;
     }
 
-    if (pathname === basename) {
+    const normalizedPathname = normalizePath(pathname);
+    const normalizedBasename = normalizePath(basename);
+
+    if (normalizedPathname === normalizedBasename) {
         return '/';
     }
 
-    if (pathname.startsWith(`${basename}/`)) {
-        return pathname.slice(basename.length);
+    if (normalizedPathname.startsWith(`${normalizedBasename}/`)) {
+        return `/${pathname.split('/').slice(basename.split('/').length).join('/')}`;
     }
 
     return pathname;
@@ -146,17 +175,55 @@ const buildHref = (to: string): string => {
     return config.mode === 'hash' ? `#${target}` : target;
 };
 
-const navigate = (to: string, replace?: boolean): void => {
-    trackRouteChange(to);
+let lastHref = typeof window !== 'undefined' ? window.location.href : '';
 
+const trackLocation = (): void => {
+    lastHref = window.location.href;
+    trackRouteChange(getCurrentPath());
+};
+
+const withoutFragment = (href: string): string => href.split('#')[0];
+
+const handleBrowserNavigation = ({ type }: Event): void => {
+    const { href } = window.location;
+    const isAlreadyTracked = type === 'hashchange' && href === lastHref;
+    const isRepeatedAnchor = href === lastHref && href.includes('#') && window.history.state === null;
+    const isAnchorJump =
+        config.mode === 'history' &&
+        withoutFragment(href) === withoutFragment(lastHref) &&
+        (href !== lastHref || isRepeatedAnchor);
+
+    if (type === 'popstate') {
+        scroll.enterExistingEntry(config.mode === 'hash', getFragment());
+    }
+
+    if (isAlreadyTracked || isAnchorJump) {
+        lastHref = href;
+
+        return;
+    }
+
+    trackLocation();
+};
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('popstate', handleBrowserNavigation);
+    window.addEventListener('hashchange', handleBrowserNavigation);
+}
+
+const navigate = (to: string, replace?: boolean): void => {
     if (hasHistoryAPI) {
         const href = buildHref(to);
 
         if (replace) {
-            history.replaceState({}, '', href);
+            history.replaceState(scroll.createEntryState(replace), '', href);
         } else {
-            history.pushState({}, '', href);
+            scroll.leaveEntry();
+            history.pushState(scroll.createEntryState(), '', href);
+            scroll.enterNewEntry(getFragment());
         }
+
+        trackLocation();
     } else {
         console.warn('History API not available - running in non-browser environment');
     }
@@ -196,7 +263,7 @@ const compilePath = (path: string, exact: boolean): CompiledPath => {
             keys.push(segment.slice(1, optional ? -1 : undefined));
             body += optional ? '(?:/([^/]+))?' : '/([^/]+)';
         } else {
-            body += `/${segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
+            body += `/${normalizeSegment(segment).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`;
         }
     }
 
@@ -218,18 +285,18 @@ const matchPath = (pathname: string, options: { exact?: boolean; path?: string }
     }
 
     const { regex, keys } = compilePath(path, exact);
-    const match = regex.exec(pathname);
+    const match = regex.exec(normalizePath(pathname));
 
     if (!match) {
         return null;
     }
 
-    const url = match[0];
+    const url = match[0] === '/' ? '/' : pathname.split('/').slice(0, match[0].split('/').length).join('/');
     const params: Record<string, string> = {};
 
     keys.forEach((key, index) => {
         if (isNotNullish(match[index + 1])) {
-            params[key] = match[index + 1];
+            params[key] = match[index + 1].split('/').map(decodeSegment).join('/');
         }
     });
 
@@ -439,8 +506,11 @@ export const __testing = {
         listeners.clear();
         config.mode = 'history';
         config.basename = '';
+        config.scroll = false;
+        scroll.disable();
 
         if (typeof window !== 'undefined') {
+            lastHref = window.location.href;
             window.removeEventListener('popstate', handleExternalNavigation);
             window.removeEventListener('hashchange', handleExternalNavigation);
         }
