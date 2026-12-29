@@ -254,12 +254,10 @@ export const trackStateChange = (action: Record<string, any>): void => {
     }
 };
 
-export const trackRouteChange = (path?: string): void => {
+export const trackRouteChange = (path: string): void => {
     if (AnulyticsState.isTracked(EventTypes.NAVIGATION)) {
-        const url = path || window.location.pathname;
-
         AnulyticsState.sendEvent(EventTypes.NAVIGATION, {
-            eventType: url,
+            eventType: path.split(/[?#]/)[0] || '/',
             timestamp: new Date().getTime(),
             properties: {}
         });

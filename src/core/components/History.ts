@@ -80,7 +80,7 @@ const configure = (options: { mode?: RouterMode; basename?: string }): void => {
 
 const getRawLocation = (): string => {
     if (config.mode === 'hash') {
-        return window.location.hash.slice(1) || '/';
+        return window.location.hash.slice(1).split(/[?#]/)[0] || '/';
     }
 
     return window.location.pathname;
@@ -146,9 +146,36 @@ const buildHref = (to: string): string => {
     return config.mode === 'hash' ? `#${target}` : target;
 };
 
-const navigate = (to: string, replace?: boolean): void => {
-    trackRouteChange(to);
+let lastHref = typeof window !== 'undefined' ? window.location.href : '';
 
+const trackLocation = (): void => {
+    lastHref = window.location.href;
+    trackRouteChange(getCurrentPath());
+};
+
+const withoutFragment = (href: string): string => href.split('#')[0];
+
+const handleBrowserNavigation = ({ type }: Event): void => {
+    const { href } = window.location;
+    const isAlreadyTracked = type === 'hashchange' && href === lastHref;
+    const isAnchorJump =
+        config.mode === 'history' && href !== lastHref && withoutFragment(href) === withoutFragment(lastHref);
+
+    if (isAlreadyTracked || isAnchorJump) {
+        lastHref = href;
+
+        return;
+    }
+
+    trackLocation();
+};
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('popstate', handleBrowserNavigation);
+    window.addEventListener('hashchange', handleBrowserNavigation);
+}
+
+const navigate = (to: string, replace?: boolean): void => {
     if (hasHistoryAPI) {
         const href = buildHref(to);
 
@@ -157,6 +184,8 @@ const navigate = (to: string, replace?: boolean): void => {
         } else {
             history.pushState({}, '', href);
         }
+
+        trackLocation();
     } else {
         console.warn('History API not available - running in non-browser environment');
     }
@@ -441,6 +470,7 @@ export const __testing = {
         config.basename = '';
 
         if (typeof window !== 'undefined') {
+            lastHref = window.location.href;
             window.removeEventListener('popstate', handleExternalNavigation);
             window.removeEventListener('hashchange', handleExternalNavigation);
         }

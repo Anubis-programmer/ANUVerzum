@@ -1672,6 +1672,8 @@ class App extends Anu.Component<{}, { showModal: boolean }> {
     Anu.History.configure({ mode: 'hash', basename: '/<repo>' });
     ```
 
+    A query string does not affect route matching in either mode. In hash mode it is part of the fragment (<code>#/users?page=2</code>), so read it from <code>window.location.hash</code>; in history mode from <code>window.location.search</code>.
+
     Both options default to backward-compatible values (<code>mode: 'history'</code>, no basename), so existing apps need no change.
 
 <h3 id="linking-and-routing">Linking and routing</h3>
@@ -1840,7 +1842,7 @@ There are two ways to read a matched route's parameters. Use <code>match.params<
 
 A component that lives <em>outside</em> a <code>&lt;Anu.History.Route /&gt;</code> / <code>&lt;Anu.History.Switch /&gt;</code> — a navigation menu marking the active page, a breadcrumb, a tab strip — often needs to know the current route and re-render when navigation happens. Don't read <code>window.location</code> yourself (it doesn't know your <code>mode</code>/<code>basename</code> configuration), and don't listen for <code>popstate</code> yourself (in-app navigation uses <code>pushState</code>, which fires no <code>popstate</code> — a listener would appear to work in hash mode and silently fail in history mode). Use the router's own API instead:
 
-- **`Anu.History.getCurrentPath()`** — the current path exactly as route patterns see it: basename-stripped, and read from the fragment in hash mode (e.g. <code>'/users/42'</code>).
+- **`Anu.History.getCurrentPath()`** — the current path exactly as route patterns see it: basename-stripped, and read from the fragment in hash mode (e.g. <code>'/users/42'</code>). It never contains the query string.
 - **`Anu.History.subscribe(listener)`** — calls <code>listener(path)</code> on <em>every</em> route change: <code>Link</code> clicks, <code>goTo()</code>, <code>Redirect</code>, browser back/forward and manual hash edits. Returns an <strong>unsubscribe</strong> function — always call it when your component unmounts.
 - **`Anu.History.matchPath(path, options?)`** — matches a route pattern against the <em>current</em> location using the router's own matcher (same <code>:param</code> / <code>:param?</code> / <code>*</code> / <code>exact</code> semantics as <code>Route</code>); returns the <code>RouteMatch</code> (<code>{ path, url, isExact, params }</code>) or <code>null</code>.
 - **`Anu.History.getConfig()`** — a read-only snapshot of the router configuration (<code>{ mode, basename }</code>).
@@ -2239,7 +2241,7 @@ Tracked events (user interaction, navigation, state change, page leave) are coll
 
     - The event key identifies the type of event. These are the possible values:
         - <code>'initialization'</code> is set once each time tracking is switched on.
-        - <code>'navigation'</code> is set on inner navigation (if user clicks on a <code>&lt;Anu.History.Link /&gt;</code>, the <code>Anu.History.goTo()</code> was called or the user got redirected via <code>&lt;Anu.History.Redirect /&gt;</code>).
+        - <code>'navigation'</code> is set on every inner navigation: a click on <code>&lt;Anu.History.Link /&gt;</code>, a call of <code>Anu.History.goTo()</code>, an <code>&lt;Anu.History.Redirect /&gt;</code>, and the back and forward buttons. It contains the path only, never the query string. If you need a value from the query string, send it with <code>Anu.Anulytics.trackEvent()</code>.
         - <code>'userAction'</code> is set when <code>Anu.Anulytics.trackEvent()</code> has been used.<br>
         This is the only public API of <strong>Anulytics API</strong>, typically used for tracking user events (events triggered by user interactions).
         - <code>'stateChange'</code> is automatically called when an <strong>action</strong> gets dispatched.

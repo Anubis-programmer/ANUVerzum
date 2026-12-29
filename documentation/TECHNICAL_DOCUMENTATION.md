@@ -56,6 +56,7 @@
         <li><a href="#path-matching">Path matching</a></li>
         <li><a href="#route-param-registry">The current-match registry — <code>getRouteParams</code></a></li>
         <li><a href="#history-observation-api">The public observation API — <code>getCurrentPath</code>, <code>subscribe</code>, <code>matchPath</code>, <code>getConfig</code></a></li>
+        <li><a href="#navigation-tracking">Navigation tracking</a></li>
         <li><a href="#route-link-redirect">Route, Link, Redirect components</a></li>
     </ul>
     <li><a href="#head">Page title and description — <code>src/core/components/Head.ts</code></a></li>
@@ -972,7 +973,7 @@ const getCurrentPath = (): string => stripBasename(getRawLocation());
 const buildHref = (to: string): string;
 ```
 
-`getRawLocation` reads `location.pathname` in history mode and `location.hash.slice(1)` (defaulting to `/`) in hash mode. In hash mode `basename` applies **inside** the fragment (`#/<basename>/foo`); the pathname is left to the static host. `navigate(to, replace)` (the unified replacement for the old `historyPush`/`historyReplace`) emits `trackRouteChange(to)`, writes `buildHref(to)` via `pushState`/`replaceState`, then `setState()`s every registered instance.
+`getRawLocation` reads `location.pathname` in history mode and the fragment (defaulting to `/`) in hash mode. The fragment is cut at the first `?` or `#`, because `location.pathname` has no query string either: `#/one?x=1` matches the route `/one` just as `/one?x=1` does in history mode. In hash mode `basename` applies **inside** the fragment (`#/<basename>/foo`); the pathname is left to the static host. `navigate(to, replace)` (the unified replacement for the old `historyPush`/`historyReplace`) writes `buildHref(to)` via `pushState`/`replaceState`, then `setState()`s every registered instance.
 
 <h3 id="global-instances-registry">Global instance registry</h3>
 
@@ -1039,6 +1040,19 @@ History.matchPath(path: string, options?: { exact?: boolean }): RouteMatch | nul
 - **`subscribe`** keeps a module-level `listeners: Set<HistoryListener>`. `navigate()` calls `notifySubscribers()` right after its `instances.forEach(...)` loop, so in-app navigation (`Link`, `Redirect`, `goTo`) reaches subscribers; a single module-level handler is **lazily attached** to `popstate` + `hashchange` when the first subscriber arrives (no import-time side effects) and detached when the last unsubscribes, so browser back/forward and external hash edits reach them too — the same two events every `Route`/`Switch` listens to, making external and internal observers see identical navigations. Each listener receives the current `getCurrentPath()`. Notification iterates a **copy** of the set, so unsubscribing during a pass is safe; `Set` semantics mean double-subscribing the same listener notifies it once. In `hash` mode a back/forward fires both `popstate` and `hashchange`, so a subscriber may fire twice for one navigation — the same double-fire the internal instances tolerate (their `setState` coalesces); idempotent listeners are unaffected. `__testing.reset()` clears the set and detaches the window handlers.
 - **`matchPath`** (internally `matchCurrentPath`) is the private `matchPath` with `pathname` defaulted to `getCurrentPath()` — "does this pattern match where we are now?" — with the same `:param` / `:param?` / `*` / segment-boundary semantics as `Route`, so consumers never re-implement a subtly different matcher.
 - **`getConfig`** returns a `Readonly<RouterConfig>` **copy** (mutating it changes nothing); useful for building hrefs the way `buildHref` does.
+
+<h3 id="navigation-tracking">Navigation tracking</h3>
+
+Every route change reaches Anulytics through `trackLocation`, which reports `getCurrentPath()`. `navigate()` calls it after the URL has changed. Back, forward and edited fragments arrive at `handleBrowserNavigation`, one module-level listener for `popstate` and `hashchange`, independent of how many `Route`s or subscribers exist.
+
+`lastHref` holds the last URL seen, and decides what is not a new navigation:
+
+- A `hashchange` with an unchanged URL is skipped, because the `popstate` of the same navigation has already been tracked. In hash mode browsers fire both.
+- In history mode, a URL that differs only in its fragment is skipped: it is a jump to an anchor on the same page, not a route change.
+
+A `popstate` is tracked even if the URL is the same, since going back between two entries with the same URL is a navigation. If the application calls `history.pushState` or `replaceState` directly, `lastHref` does not follow it, so the next anchor jump may be reported as a navigation.
+
+`trackRouteChange` cuts everything from the first `?` or `#`, so the query string is never sent. The path is the one the browser reports after the navigation: relative to `basename` and percent-encoded.
 
 <h3 id="route-link-redirect">Route, Link, Redirect components</h3>
 
@@ -1545,8 +1559,8 @@ export const trackEvent = (event: UserActionEvent, props?: unknown): void;
 // Called automatically by the store on every dispatch
 export const trackStateChange = (action: Record<string, any>): void;
 
-// Called by historyPush / historyReplace in History.ts
-export const trackRouteChange = (path?: string): void;
+// Called by trackLocation in History.ts, for every route change
+export const trackRouteChange = (path: string): void;
 ```
 
 All three are gated by `AnulyticsState.isTracked()` — no event is sent unless an `AnulyticsProvider` is mounted, enabled and tracks that event type.

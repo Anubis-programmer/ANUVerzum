@@ -256,7 +256,7 @@ Automated browsers (`navigator.webdriver`, Cypress and similar) send no events. 
 
 `Anu.Anulytics.trackEvent(event, props)` sends neither the value of the field nor the key code. Pass a needed value in `props`. `props` is sent unchanged, so do not put personal data in it.
 
-**Breaking changes:** tracking used to start on mount; now it needs `enabled`. `startDate` is the start of tracking instead of the page load. Earlier versions also sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields. Automated browsers send no events of any type unless `trackBots` is set. The analytics endpoint now receives an array of events instead of a single event object.
+**Breaking changes:** tracking used to start on mount; now it needs `enabled`. `startDate` is the start of tracking instead of the page load. Earlier versions also sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields. Automated browsers send no events of any type unless `trackBots` is set. `navigation` events include back and forward, and no longer contain the query string. The analytics endpoint now receives an array of events instead of a single event object.
 
 <hr>
 
