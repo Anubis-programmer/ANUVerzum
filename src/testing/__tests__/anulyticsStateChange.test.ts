@@ -8,6 +8,7 @@ const reducer = (state: State = { password: 'secret' }, action: Record<string, a
 
 const provider = (trackedActions?: Record<string, string[]>) =>
     Anu.createElement(Anu.Anulytics.Provider, {
+        enabled: true,
         analyticsUrl: '/analytics',
         onSuccess: () => {},
         onFail: () => {},

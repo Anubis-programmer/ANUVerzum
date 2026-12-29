@@ -231,6 +231,7 @@ Individual named exports are also provided for tree-shaking friendliness and dir
 // Value exports
 export { Component, Fragment, createElement, createRef, createPortal, createContext, render, goTo };
 export { AnulyticsProvider, trackEvent };
+export type { AnulyticsEventType };
 export { store, ServerAPI, Utils, Connector, Feature, Head, History, Intl };
 
 // Type-only exports
@@ -1167,7 +1168,7 @@ export interface CreateSelectorFn {
 
 <h3 id="analytics-integration">Analytics integration</h3>
 
-The store is wired to Anulytics at the `_coreDispatch` level. After every successful dispatch, `trackStateChange(action)` is called automatically, so every action dispatched through the store is recorded as a `stateChange` analytics event as long as `AnulyticsProvider` is mounted. The store passes only the action, never its state, and Anulytics sends only the fields listed in `trackedActions`.
+The store is wired to Anulytics at the `_coreDispatch` level. After every successful dispatch, `trackStateChange(action)` is called automatically, so every action dispatched through the store is recorded as a `stateChange` analytics event as long as `AnulyticsProvider` is mounted and enabled. The store passes only the action, never its state, and Anulytics sends only the fields listed in `trackedActions`.
 
 <br>
 <hr>
@@ -1409,46 +1410,35 @@ The Anulytics module tracks user interaction, navigation, and state change event
 
 <h3 id="anulytics-state-singleton">The <code>AnulyticsState</code> singleton</h3>
 
-`AnulyticsState` is a module-level IIFE that holds the session's shared state and owns the `send` helper:
+`AnulyticsState` is a module-level IIFE. It stores no configuration of its own, only a reference to the provider that is currently tracking, and owns the single `send` helper:
 
 ```typescript
 const AnulyticsState = (() => {
-    const startDate = new Date().getTime();
-    let _analyticsUrl = '';
-    let _onSuccess: (response: any) => void = () => {};
-    let _onFail: (status: number) => void = () => {};
-    let _user: Record<string, any> = {};
-    let _trackedActions: TrackedActions = {};
+    let _provider: { props: AnulyticsProviderProps } | null = null;
+    let _startDate = 0;
 
-    const send = (event: Record<string, any>, extra?: Record<string, any>): void => {
-        ServerAPI.post(_analyticsUrl, { startDate, user: _user, ...event, ...(extra || {}) })
-            .then(({ response }) => _onSuccess(response))
-            .catch(({ status }) => _onFail(status));
-    };
-
-    return { setConfig, setUser, setTrackedActions, getStartDate, sendEvent, trackEvent, trackStateChange, ... };
+    return { isTracked, start, stop, sendEvent, trackEvent, trackStateChange };
 })();
 ```
 
-`startDate` is captured when the module loads and is included in every POST as a session identifier. The singleton exposes:
+`send` reads `analyticsUrl`, `userData`, `onSuccess` and `onFail` from the live props of the provider for every event, so a changed prop applies to the next event. The singleton exposes:
 
-- `setConfig(url, onSuccess, onFail)` — stores the endpoint URL and response callbacks, called from `componentDidMount`.
-- `setUser(userData)` — stores user metadata included in every POST.
-- `setTrackedActions(trackedActions)` — stores the allow-list of action fields, called from `componentDidMount` and `componentDidUpdate`, so a changed list applies to the next action.
-- `getStartDate()` — returns the module-load timestamp, used for the `initialization` event.
-- `sendEvent(key, val, extra?)` — fires a POST for a raw event object; `extra` is merged at the top level (used to attach `system` to `pageLeave`).
+- `isTracked(eventType)` — `true` only if a provider has started, its current `enabled` prop is exactly `true`, and `events` is missing or contains the type. `send` checks it for every event, so there is one place that decides whether anything leaves the page.
+- `start(provider)` — stores the provider, sets `_startDate` (sent as `startDate`, the session identifier) and sends the `initialization` event.
+- `stop(provider?)` — forgets the provider. A provider can only stop itself, not another one that has started since.
+- `sendEvent(eventType, event, extra?)` — sends one event; `extra` is merged at the top level (used to attach `system` to `pageLeave`).
 - `trackEvent(event, props)` — builds and sends a `userAction` event from a DOM event object. It reads the event type, the target's `id`, `name` and `nodeName`, and the pointer and scroll positions. It never reads `target.value` or `keyCode`, because that would record what the visitor types. `props` is sent unchanged.
 - `trackStateChange(action)` — builds and sends a `stateChange` event (called automatically by the store).
 
 **Privacy of `stateChange` events.** By default an event holds the action type (`eventType`), the time and the path (`properties.url`). `pickTrackedFields` adds `properties.action` only when `trackedActions` lists fields for that action type and at least one of them exists. The keys of that object are the listed paths (`{ 'payload.patternId': 3 }`). `readField` follows own properties only, so a missing field, a `null` parent or an inherited name such as `toString` is left out without an error. The previous and next state never reach this module.
 
-The `_anulyticsInstanceExist` flag gates all public tracking functions — they silently no-op if no `AnulyticsProvider` is mounted. The flag is set to `true` in `componentDidMount` after `setConfig`, guaranteeing `_analyticsUrl` is always populated before any event can be sent.
+**Consent.** `enabled` is `false` by default. Because the reconciler updates `instance.props` before it renders, switching it to `false` blocks events already in the commit that brings the change, including those sent from a child's `componentDidUpdate`. Switching it to `true` takes effect in the provider's own lifecycle, so `initialization` is always the first event. Events are never queued: while tracking is off they are dropped. A request that has already been sent is not aborted. `_startDate` is set at the start of tracking, not at module load, so the time before the consent is not recorded.
 
 Each POST body has the shape:
 
 ```typescript
 {
-    startDate: number;           // module-load timestamp — session identifier
+    startDate: number;           // start of tracking — session identifier
     user: Record<string, any>;
     [eventKey]: {                // e.g. "userAction", "stateChange", "navigation"
         eventType: string;
@@ -1465,9 +1455,9 @@ Each POST body has the shape:
 class AnulyticsProvider extends Component<AnulyticsProviderProps>
 ```
 
-On mount (`componentDidMount`), it calls `setConfig`, sets user data, sets `_anulyticsInstanceExist` to `true`, sends the `initialization` event (using `getStartDate()` as the timestamp so it reflects the true module-load time), and registers a `visibilitychange` listener. On unmount, it removes the listener and resets `_anulyticsInstanceExist` to `false`.
+`componentDidMount` and `componentDidUpdate` both call `syncTracking`, which compares `enabled` with the instance's `isStarted` field and calls `AnulyticsState.start` or `stop` only when it changed. It also registers a `visibilitychange` listener on mount. On unmount, it removes the listener and stops tracking. `render` returns the children in every case, so switching never remounts them.
 
-When `document.visibilityState === 'hidden'` (tab switch, minimize, browser close), the component sends a `pageLeave` event with system metadata as `extra`:
+If `pageLeave` is tracked and `document.visibilityState === 'hidden'` (tab switch, minimize, browser close), the component sends a `pageLeave` event with system metadata as `extra`:
 
 ```typescript
 AnulyticsState.sendEvent(
@@ -1527,7 +1517,7 @@ export const trackStateChange = (action: Record<string, any>): void;
 export const trackRouteChange = (path?: string): void;
 ```
 
-All three are gated by `AnulyticsState.getAnulyticsInstanceExist()` — no event is sent if `AnulyticsProvider` is not mounted.
+All three are gated by `AnulyticsState.isTracked()` — no event is sent unless an `AnulyticsProvider` is mounted, enabled and tracks that event type.
 
 <br>
 <hr>
@@ -1807,7 +1797,7 @@ Several modules maintain module-level state that must be reset between tests. Ra
 | `src/core/reconciler.ts` | `flushSync()`, `installSyncScheduler()`, `uninstallSyncScheduler()`, `resetGlobals()` | `updateQueue`, `componentLifecyclesQueue`, `nextUnitOfWork`, `pendingCommit`, `scheduleWork` |
 | `src/core/components/History.ts` | `reset()` | `instances: Component[]` registry, `routeMatches` map, `config` (mode/basename back to defaults) |
 | `src/core/components/Intl.ts` | `reset()` | `__messagesContext` module variable |
-| `src/core/components/AnulyticsProvider.ts` | `reset()` | `AnulyticsState.setAnulyticsInstanceExist(false)` |
+| `src/core/components/AnulyticsProvider.ts` | `reset()` | `AnulyticsState.stop()` |
 
 The guards ensure that in a production build none of these functions are callable — `process.env.NODE_ENV` is set to `'production'` by webpack's `DefinePlugin`, which allows dead-code elimination to strip the bodies at bundle time.
 

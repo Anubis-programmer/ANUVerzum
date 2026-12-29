@@ -501,6 +501,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
 | `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
+| `AnulyticsEventType` | Event types for the `events` prop of `Anu.Anulytics.Provider`: `'initialization' \| 'navigation' \| 'userAction' \| 'stateChange' \| 'pageLeave'` |
 
 #### Library development scripts
 
@@ -2145,9 +2146,13 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
 
 - This component configures the analytics endpoint and sends each tracked event to the server as an individual HTTP POST request. It accepts any number of children (typically your app root).
 - Every event — initialization, navigation, user action, state change, or page leave — is sent immediately when it occurs.
-- It takes 5 properties:
+- <strong>Tracking is off by default.</strong> Nothing is sent until <code>enabled</code> is <code>true</code>.
+- It takes 7 properties:
     - <code>analyticsUrl</code>, which is a string that represents the URL of the server you want to send the data you collected.
-    - <code>userData</code> is an object of data about the user.
+    - <code>enabled</code> (optional, <code>false</code> by default) switches tracking on and off. It can change at any time, for example when the visitor gives or withdraws consent, and the children are not remounted.
+    While it is off, events are neither sent nor stored, so nothing is sent afterwards either. Only the value <code>true</code> switches it on. Asking for the consent and storing it is the task of your application.
+    - <code>events</code> (optional) is the list of event types to send, e.g. <code>['navigation', 'userAction']</code>. Without it, all types are sent.
+    - <code>userData</code> is an object of data about the user. It can change at any time, e.g. after a login or logout, and the next event contains the new value.
     Make sure that you ask for permissions from the end-users and build the <code>userData</code> object accordingly in order to stay GDPR-compliant.
     Always ask permission from the end-user, highlighting the types of data you wish to use.
     - <code>onSuccess</code> callback is a custom callback function that will be fired when data transmission ended successfully.
@@ -2158,6 +2163,7 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
 
         ```typescript
         <Anu.Anulytics.Provider
+            enabled={consentGiven}
             analyticsUrl={analyticsUrl}
             onSuccess={handleSuccess}
             onFail={handleFail}
@@ -2174,11 +2180,12 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         ```typescript
         declare const analyticsUrl: string;
         declare const userData: Record<string, unknown>;
+        declare const consentGiven: boolean;
         declare const handleSuccess: (response: unknown) => void;
         declare const handleFail: (status: number) => void;
 
         const App = (): AnuElement => (
-            <Anu.Anulytics.Provider analyticsUrl={analyticsUrl} userData={userData} onSuccess={handleSuccess} onFail={handleFail}>
+            <Anu.Anulytics.Provider enabled={consentGiven} analyticsUrl={analyticsUrl} userData={userData} onSuccess={handleSuccess} onFail={handleFail}>
                 <Your_Site_Goes_Here />
             </Anu.Anulytics.Provider>
         );
@@ -2190,7 +2197,7 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         type EventKey = 'initialization' | 'navigation' | 'userAction' | 'stateChange' | 'pageLeave';
 
         type PostBody = {
-            startDate: number;              // module-load timestamp — session identifier
+            startDate: number;              // start of tracking — session identifier
             user: Record<string, unknown>;
         } & {
             [K in EventKey]?: {
@@ -2213,7 +2220,7 @@ Every tracked event (user interaction, navigation, state change, page leave) is 
         ```
 
     - The event key identifies the type of event. These are the possible values:
-        - <code>'initialization'</code> is always set once the page loaded.
+        - <code>'initialization'</code> is set once each time tracking is switched on.
         - <code>'navigation'</code> is set on inner navigation (if user clicks on a <code>&lt;Anu.History.Link /&gt;</code>, the <code>Anu.History.goTo()</code> was called or the user got redirected via <code>&lt;Anu.History.Redirect /&gt;</code>).
         - <code>'userAction'</code> is set when <code>Anu.Anulytics.trackEvent()</code> has been used.<br>
         This is the only public API of <strong>Anulytics API</strong>, typically used for tracking user events (events triggered by user interactions).

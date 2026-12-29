@@ -56,6 +56,7 @@ export type { ApiSuccessResponse, ApiErrorResponse, ApiConfig, ApiHeaders, ApiRe
 export { Component, PureComponent, Fragment, createElement, cloneElement, isValidElement, Children, createRef, createPortal, createContext, lazy, memo, render, goTo };
 export type { LazyOptions } from './core/lazy';
 export { AnulyticsProvider, trackEvent };
+export type { AnulyticsEventType } from './core/components/AnulyticsProvider';
 export { store, ServerAPI, Utils, Connector, Feature, Head, History, Intl };
 export type { AbbreviateNumberOptions, FormatNumberOptions, ParseNumberOptions } from './core/components/Intl';
 export type { HeadProps } from './core/components/Head';

@@ -10,6 +10,8 @@ const EventTypes = {
     PAGE_LEAVE: 'pageLeave'
 } as const;
 
+export type AnulyticsEventType = (typeof EventTypes)[keyof typeof EventTypes];
+
 type UserActionEvent = {
     type: string;
     pageX?: number;
@@ -22,6 +24,16 @@ type UserActionEvent = {
 };
 
 type TrackedActions = Record<string, string[]>;
+
+export interface AnulyticsProviderProps extends Props {
+    analyticsUrl: string;
+    enabled?: boolean;
+    events?: AnulyticsEventType[];
+    userData?: Record<string, any>;
+    onSuccess: (response: any) => void;
+    onFail: (status: number) => void;
+    trackedActions?: TrackedActions;
+}
 
 const hasOwn = (value: unknown, key: string): value is Record<string, any> =>
     typeof value === 'object' && value !== null && Object.prototype.hasOwnProperty.call(value, key);
@@ -48,40 +60,49 @@ const pickTrackedFields = (
 };
 
 const AnulyticsState = (() => {
-    const startDate = new Date().getTime();
-    let _anulyticsInstanceExist = false;
-    let _analyticsUrl = '';
-    let _onSuccess: (response: any) => void = () => {};
-    let _onFail: (status: number) => void = () => {};
-    let _user: Record<string, any> = {};
-    let _trackedActions: TrackedActions = {};
+    let _provider: { props: AnulyticsProviderProps } | null = null;
+    let _startDate = 0;
 
-    const send = (event: Record<string, any>, extra?: Record<string, any>): void => {
-        ServerAPI.post(_analyticsUrl, { startDate, user: _user, ...event, ...(extra || {}) })
-            .then(({ response }) => _onSuccess(response))
-            .catch(({ status }) => _onFail(status));
+    const isTracked = (eventType: AnulyticsEventType): boolean => {
+        if (!_provider || _provider.props.enabled !== true) {
+            return false;
+        }
+
+        const { events } = _provider.props;
+
+        return !events || events.indexOf(eventType) > -1;
+    };
+
+    const send = (eventType: AnulyticsEventType, event: Record<string, any>, extra?: Record<string, any>): void => {
+        if (!_provider || !isTracked(eventType)) {
+            return;
+        }
+
+        const { analyticsUrl, userData, onSuccess, onFail } = _provider.props;
+
+        ServerAPI.post(analyticsUrl, { startDate: _startDate, user: userData || {}, [eventType]: event, ...extra })
+            .then(({ response }) => onSuccess(response))
+            .catch(({ status }) => onFail(status));
     };
 
     return {
-        getAnulyticsInstanceExist: (): boolean => _anulyticsInstanceExist,
-        setAnulyticsInstanceExist: (instanceExist: boolean): void => {
-            _anulyticsInstanceExist = instanceExist;
+        isTracked,
+        start: (provider: { props: AnulyticsProviderProps }): void => {
+            _provider = provider;
+            _startDate = new Date().getTime();
+
+            send(EventTypes.INITIALIZATION, {
+                eventType: window.location.pathname,
+                timestamp: _startDate,
+                properties: {}
+            });
         },
-        setConfig: (url: string, onSuccess: (response: any) => void, onFail: (status: number) => void): void => {
-            _analyticsUrl = url;
-            _onSuccess = onSuccess;
-            _onFail = onFail;
+        stop: (provider: { props: AnulyticsProviderProps } | null = _provider): void => {
+            if (_provider === provider) {
+                _provider = null;
+            }
         },
-        setUser: (user: Record<string, any> | null | undefined): void => {
-            _user = user || {};
-        },
-        setTrackedActions: (trackedActions?: TrackedActions): void => {
-            _trackedActions = trackedActions || {};
-        },
-        getStartDate: (): number => startDate,
-        sendEvent: (key: string, val: Record<string, any>, extra?: Record<string, any>): void => {
-            send({ [key]: val }, extra);
-        },
+        sendEvent: send,
         trackEvent: (
             {
                 type,
@@ -98,35 +119,31 @@ const AnulyticsState = (() => {
                     ? (rawProps as Record<string, any>)
                     : null;
 
-            send({
-                [EventTypes.USER_ACTION]: {
-                    eventType: type,
-                    timestamp: new Date().getTime(),
-                    properties: {
-                        id,
-                        name,
-                        nodeName,
-                        pageX,
-                        pageY,
-                        scrollTop,
-                        scrollLeft,
-                        url: window.location.pathname,
-                        props
-                    }
+            send(EventTypes.USER_ACTION, {
+                eventType: type,
+                timestamp: new Date().getTime(),
+                properties: {
+                    id,
+                    name,
+                    nodeName,
+                    pageX,
+                    pageY,
+                    scrollTop,
+                    scrollLeft,
+                    url: window.location.pathname,
+                    props
                 }
             });
         },
         trackStateChange: (action: Record<string, any>): void => {
-            const trackedFields = pickTrackedFields(action, _trackedActions);
+            const trackedFields = pickTrackedFields(action, _provider?.props.trackedActions || {});
 
-            send({
-                [EventTypes.STATE_CHANGE]: {
-                    eventType: action.type,
-                    timestamp: new Date().getTime(),
-                    properties: {
-                        url: window.location.pathname,
-                        ...(trackedFields ? { action: trackedFields } : {})
-                    }
+            send(EventTypes.STATE_CHANGE, {
+                eventType: action.type,
+                timestamp: new Date().getTime(),
+                properties: {
+                    url: window.location.pathname,
+                    ...(trackedFields ? { action: trackedFields } : {})
                 }
             });
         }
@@ -154,19 +171,19 @@ const _isInstalled = (): boolean => {
 };
 
 export const trackEvent = (event: UserActionEvent, props?: unknown): void => {
-    if (AnulyticsState.getAnulyticsInstanceExist()) {
+    if (AnulyticsState.isTracked(EventTypes.USER_ACTION)) {
         AnulyticsState.trackEvent(event, props);
     }
 };
 
 export const trackStateChange = (action: Record<string, any>): void => {
-    if (AnulyticsState.getAnulyticsInstanceExist()) {
+    if (AnulyticsState.isTracked(EventTypes.STATE_CHANGE)) {
         AnulyticsState.trackStateChange(action);
     }
 };
 
 export const trackRouteChange = (path?: string): void => {
-    if (AnulyticsState.getAnulyticsInstanceExist()) {
+    if (AnulyticsState.isTracked(EventTypes.NAVIGATION)) {
         const url = path || window.location.pathname;
 
         AnulyticsState.sendEvent(EventTypes.NAVIGATION, {
@@ -177,32 +194,16 @@ export const trackRouteChange = (path?: string): void => {
     }
 };
 
-export interface AnulyticsProviderProps extends Props {
-    analyticsUrl: string;
-    userData?: Record<string, any>;
-    onSuccess: (response: any) => void;
-    onFail: (status: number) => void;
-    trackedActions?: Record<string, string[]>;
-}
-
 class AnulyticsProvider extends Component<AnulyticsProviderProps> {
+    private isStarted = false;
+
     constructor(props: AnulyticsProviderProps) {
         super(props);
         this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
     }
 
     componentDidMount(): void {
-        const { analyticsUrl, userData, onSuccess, onFail, trackedActions } = this.props;
-        AnulyticsState.setConfig(analyticsUrl, onSuccess, onFail);
-        AnulyticsState.setUser(userData || null);
-        AnulyticsState.setTrackedActions(trackedActions);
-        AnulyticsState.setAnulyticsInstanceExist(true);
-
-        AnulyticsState.sendEvent(EventTypes.INITIALIZATION, {
-            eventType: window.location.pathname,
-            timestamp: AnulyticsState.getStartDate(),
-            properties: {}
-        });
+        this.syncTracking(this.props.enabled === true);
 
         document.addEventListener('visibilitychange', this.handleVisibilityChange, {
             passive: true
@@ -210,16 +211,30 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
     }
 
     componentDidUpdate(): void {
-        AnulyticsState.setTrackedActions(this.props.trackedActions);
+        this.syncTracking(this.props.enabled === true);
     }
 
     componentWillUnmount(): void {
         document.removeEventListener('visibilitychange', this.handleVisibilityChange as EventListener);
-        AnulyticsState.setAnulyticsInstanceExist(false);
+        this.syncTracking(false);
+    }
+
+    private syncTracking(enabled: boolean): void {
+        if (enabled === this.isStarted) {
+            return;
+        }
+
+        this.isStarted = enabled;
+
+        if (enabled) {
+            AnulyticsState.start(this);
+        } else {
+            AnulyticsState.stop(this);
+        }
     }
 
     handleVisibilityChange(): void {
-        if (_isBot) {
+        if (_isBot || !AnulyticsState.isTracked(EventTypes.PAGE_LEAVE)) {
             return;
         }
 
@@ -273,6 +288,6 @@ export const __testing = {
             return;
         }
 
-        AnulyticsState.setAnulyticsInstanceExist(false);
+        AnulyticsState.stop();
     }
 };

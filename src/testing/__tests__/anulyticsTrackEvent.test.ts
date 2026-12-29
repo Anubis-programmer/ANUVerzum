@@ -15,7 +15,7 @@ describe('Anulytics.trackEvent', () => {
         const { container } = render(
             Anu.createElement(
                 Anu.Anulytics.Provider,
-                { analyticsUrl: '/analytics', onSuccess: () => {}, onFail: () => {} },
+                { enabled: true, analyticsUrl: '/analytics', onSuccess: () => {}, onFail: () => {} },
                 Anu.createElement('input', {
                     id: 'email',
                     name: 'mail',

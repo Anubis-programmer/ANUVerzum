@@ -209,6 +209,7 @@ The following types are exported from `anu-verzum` for use in consumer projects:
 | `RouterConfig` | Router configuration `{ mode: RouterMode; basename: string }` — returned (read-only) by `Anu.History.getConfig` |
 | `HistoryListener` | Listener signature for `Anu.History.subscribe` — `(path: string) => void` |
 | `HeadProps` | Props of `Anu.Head` — `{ title?: string; description?: string }` |
+| `AnulyticsEventType` | Event types for the `events` prop of `Anu.Anulytics.Provider`: `'initialization' \| 'navigation' \| 'userAction' \| 'stateChange' \| 'pageLeave'` |
 
 #### Library development scripts
 
@@ -228,10 +229,14 @@ npm run test:coverage   # Run Jest and generate a coverage report
 
 <h2 id="analytics-privacy">Analytics and privacy</h2>
 
-While `Anu.Anulytics.Provider` is mounted, every dispatched action sends an event with the action type, the time and the path. No action data is sent unless you list it in `trackedActions`, and the store state is never sent:
+Tracking is off until `enabled` is `true`, so the application can wait for the visitor's consent and respect a later withdrawal. While it is off, nothing is sent or stored. `events` limits the event types; without it, all of them are sent.
+
+While tracking is on, every dispatched action sends an event with the action type, the time and the path. No action data is sent unless you list it in `trackedActions`, and the store state is never sent:
 
 ```jsx
 <Anu.Anulytics.Provider
+    enabled={consentGiven}
+    events={['navigation', 'userAction', 'stateChange']}
     analyticsUrl="/analytics"
     onSuccess={handleSuccess}
     onFail={handleFail}
@@ -245,7 +250,7 @@ The key is the action type, the value is a list of fields of the action. A dot r
 
 `Anu.Anulytics.trackEvent(event, props)` sends neither the value of the field nor the key code. Pass a needed value in `props`. `props` is sent unchanged, so do not put personal data in it.
 
-**Breaking change:** earlier versions sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields.
+**Breaking changes:** tracking used to start on mount; now it needs `enabled`. `startDate` is the start of tracking instead of the page load. Earlier versions also sent the full action and the full state before and after it (`properties.action`, `prevState`, `nextState`). `prevState` and `nextState` are gone, and `properties.action` now holds only the listed fields, with the listed names as keys (`'payload.patternId'`). `userAction` events no longer have the `value` and `keyCode` fields.
 
 <hr>
 
