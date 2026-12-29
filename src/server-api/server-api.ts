@@ -1,12 +1,7 @@
+import { isNotNullish } from '../misc/utils';
+
 let _baseURL = '';
 const _resolveURL = (url: string): string => (/^https?:\/\//.test(url) ? url : `${_baseURL}${url}`);
-
-const SUCCESS_STATUS_CODES = [200, 201, 202, 203, 204, 205, 206, 207, 208, 226];
-const CLIENT_ERROR_STATUS_CODES = [
-    400, 401, 402, 403, 404, 405, 406, 407, 408, 409, 410, 411, 412, 413, 414, 415, 416, 417, 418, 421, 422, 423, 424,
-    425, 426, 428, 429, 431, 451
-];
-const SERVER_ERROR_STATUS_CODES = [500, 501, 502, 503, 504, 505, 506, 507, 508, 510, 511];
 
 export type ApiSuccessResponse<T = any> = { status: number; response: T | null };
 export type ApiErrorResponse = { status: number; response: null };
@@ -26,7 +21,7 @@ const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandle
     XHR.onload = () => {
         const { status, response } = XHR;
 
-        if (SUCCESS_STATUS_CODES.indexOf(status) > -1) {
+        if (status >= 200 && status < 300) {
             successHandler({
                 status,
                 response: response
@@ -41,7 +36,7 @@ const _setXHR = <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandle
                       })()
                     : null
             });
-        } else if (CLIENT_ERROR_STATUS_CODES.indexOf(status) > -1 || SERVER_ERROR_STATUS_CODES.indexOf(status) > -1) {
+        } else {
             errorHandler({ status, response: null });
         }
     };
@@ -68,30 +63,31 @@ const _serverGetAPI =
         XHR.send();
     };
 
+const _sendJSON = (XHR: XMLHttpRequest, data: unknown): void => {
+    if (!isNotNullish(data)) {
+        XHR.send();
+
+        return;
+    }
+
+    XHR.setRequestHeader('Content-type', 'application/json; charset=utf-8');
+    XHR.send(JSON.stringify(data));
+};
+
 const _serverPostAPI =
     (url: string, data: unknown) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
-        if (!data) {
-            return;
-        }
-
         const XHR = _setXHR<T>(successHandler, errorHandler);
         XHR.open('POST', url, true);
-        XHR.setRequestHeader('Content-type', 'application/json; charset=utf-8');
-        XHR.send(JSON.stringify(data));
+        _sendJSON(XHR, data);
     };
 
 const _serverPutAPI =
     (url: string, data: unknown) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
-        if (!data) {
-            return;
-        }
-
         const XHR = _setXHR<T>(successHandler, errorHandler);
         XHR.open('PUT', url, true);
-        XHR.setRequestHeader('Content-type', 'application/json; charset=utf-8');
-        XHR.send(JSON.stringify(data));
+        _sendJSON(XHR, data);
     };
 
 const _serverDeleteAPI =
@@ -115,6 +111,13 @@ const _serverFileAPI =
     (url: string, files: File | File[], data: Record<string, any> = {}) =>
     <T>(successHandler: SuccessHandler<T>, errorHandler: ErrorHandler): void => {
         if (!files) {
+            errorHandler(
+                Object.assign(new Error('ServerAPI.file() requires a file or an array of files.'), {
+                    status: 0,
+                    response: null
+                })
+            );
+
             return;
         }
 
@@ -137,9 +140,9 @@ const ServerAPI = {
     },
     get: <T = any>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>> =>
         new Promise(_serverGetAPI(_resolveURL(url), params)),
-    post: <T = any>(url: string, data: unknown): Promise<ApiSuccessResponse<T>> =>
+    post: <T = any>(url: string, data?: unknown): Promise<ApiSuccessResponse<T>> =>
         new Promise(_serverPostAPI(_resolveURL(url), data)),
-    put: <T = any>(url: string, data: unknown): Promise<ApiSuccessResponse<T>> =>
+    put: <T = any>(url: string, data?: unknown): Promise<ApiSuccessResponse<T>> =>
         new Promise(_serverPutAPI(_resolveURL(url), data)),
     delete: <T = any>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>> =>
         new Promise(_serverDeleteAPI(_resolveURL(url), params)),

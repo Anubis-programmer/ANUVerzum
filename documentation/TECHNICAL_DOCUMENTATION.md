@@ -1528,9 +1528,9 @@ const _setXHR = <T>(
 Three event handlers are registered on every XHR:
 - `onerror` → `errorHandler({ status: 0, response: null })` — network-level failure.
 - `ontimeout` → same as `onerror` — request timed out.
-- `onload` → checks `XHR.status` against the known success (200–226), client error (400–418, 421–431, 451), and server error (500–511) lists. On success, attempts `JSON.parse(response)` with a fallback to `null` on invalid JSON. On error, calls `errorHandler` with the HTTP status code.
+- `onload` → any `XHR.status` in `200–299` is a success: attempts `JSON.parse(response)` with a fallback to `null` on invalid JSON. Every other status calls `errorHandler` with that status code. There is no list of known codes, so a non-standard status (e.g. `419`) still settles the promise.
 
-A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout), as opposed to a real HTTP error code.
+A `status` of `0` in the error callback always means no HTTP response was received (network failure, CORS rejection, timeout, or a `file()` call without a file, which sends no request), as opposed to a real HTTP error code.
 
 <h3 id="url-resolution">URL resolution and base URL</h3>
 
@@ -1554,10 +1554,10 @@ get<T>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>
 Query parameters are URI-encoded and appended as `?key=value&key=value`. Passes through `_resolveURL`.
 
 ```typescript
-post<T>(url: string, data: unknown): Promise<ApiSuccessResponse<T>>
-put<T>(url: string, data: unknown):  Promise<ApiSuccessResponse<T>>
+post<T>(url: string, data?: unknown): Promise<ApiSuccessResponse<T>>
+put<T>(url: string, data?: unknown):  Promise<ApiSuccessResponse<T>>
 ```
-Body is `JSON.stringify(data)`. `Content-type: application/json; charset=utf-8` header is set. Returns immediately without sending if `data` is falsy.
+Both send through the shared `_sendJSON(XHR, data)` helper. Body is `JSON.stringify(data)` with the `Content-type: application/json; charset=utf-8` header. If `data` is `undefined` or `null`, the request is sent without a body and without that header. Other falsy values (`0`, `false`, `''`) are sent as JSON.
 
 ```typescript
 delete<T>(url: string, params?: Record<string, any>): Promise<ApiSuccessResponse<T>>
@@ -1567,7 +1567,7 @@ Identical to `get` in implementation, uses HTTP `DELETE`.
 ```typescript
 file<T>(url: string, files: File | File[], data?: Record<string, any>): Promise<ApiSuccessResponse<T>>
 ```
-Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically.
+Builds a `FormData` object. Each file is appended using its array index as the key. Additional `data` (if any) is appended as a JSON string under the key `'data'`. No `Content-type` header is set manually — the browser sets the correct `multipart/form-data` boundary automatically. If `files` is missing, no request is sent and the promise rejects with an `Error` that also carries `status: 0` and `response: null`, so handlers that destructure `{ status }` keep working.
 
 <br>
 <hr>
