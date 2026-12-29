@@ -1,0 +1,26 @@
+name: Safari
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [safari-check]
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm install --no-save --ignore-scripts=false esbuild selenium-webdriver
+      - run: sudo safaridriver --enable
+      - run: node scripts/safari/page-leave.js
+        env:
+          BROWSER: safari
