@@ -297,29 +297,19 @@ The `package.json` build scripts:
 
 <h3 id="scheduler">The scheduler — why MessageChannel, not <code>requestIdleCallback</code></h3>
 
-The reconciler defers all work to a macro-task rather than running it synchronously, so rendering can be time-sliced (see the [Work loop](#work-loop)). The macro-task is scheduled through a **`MessageChannel`** — the same mechanism React's scheduler uses — not `requestIdleCallback`.
+The reconciler defers all work to a macro-task rather than running it synchronously, so `setState()` never renders in-call and the updates of one tick share a single scheduled task. Once an update starts, it renders and commits without yielding (see the [Work loop](#work-loop)). The macro-task is scheduled through a **`MessageChannel`** — the same mechanism React's scheduler uses — not `requestIdleCallback`.
 
-Earlier versions scheduled via `requestIdleCallback(performWork)`. That starves under continuous or rapid user input: `requestIdleCallback` only fires when the browser is idle, so updates driven by heavy input (menu arrow-key navigation, sliders, drag, fast typing) would not commit until the input paused — the UI appeared to lag and then freeze, catching up only when the user stopped. Passing `{ timeout }` does not fix it: a timed-out idle callback reports `timeRemaining() === 0`, so the time-sliced work loop would do **zero** units of work and merely reschedule, never progressing under sustained load.
+Earlier versions scheduled via `requestIdleCallback(performWork)`. That starves under continuous or rapid user input: `requestIdleCallback` only fires when the browser is idle, so updates driven by heavy input (menu arrow-key navigation, sliders, drag, fast typing) would not commit until the input paused — the UI appeared to lag and then freeze, catching up only when the user stopped. Passing `{ timeout }` does not fix it: under sustained load every update would still wait for the timeout to expire.
 
 A `MessageChannel` message is delivered as soon as the current task (including the input handler that triggered the update) finishes, regardless of idle state, so input-driven updates commit promptly. The scheduler lives in `src/core/reconciler.ts`:
 
 ```typescript
-const FRAME_BUDGET = 5;
-
-let frameDeadline = 0;
-
-const FRAME_DEADLINE: IdleDeadline = {
-    didTimeout: false,
-    timeRemaining: () => Math.max(0, frameDeadline - now())
-};
-
 const createMacroTaskScheduler = (): (() => void) => {
     let scheduled = false;
 
     const flush = (): void => {
         scheduled = false;
-        frameDeadline = now() + FRAME_BUDGET;
-        performWork(FRAME_DEADLINE);
+        performWork();
     };
 
     let post: () => void;
@@ -345,8 +335,8 @@ const createMacroTaskScheduler = (): (() => void) => {
 
 Two details carry weight:
 
-- **The `IdleDeadline` the work loop consumes is synthesized** from a fixed `FRAME_BUDGET` of 5 ms (`now()` is `performance.now()`, falling back to `Date.now()`). Each flush stamps `frameDeadline = now() + FRAME_BUDGET`, and `timeRemaining()` counts down from there, so the existing `deadline.timeRemaining() > ENOUGH_TIME` time-slicing is preserved unchanged. When a slice runs out, `performWork` schedules the next macro-task, yielding to the browser between slices.
-- **Scheduling is coalesced** via the `scheduled` flag: many `setState` calls in one tick post a single message that drains the whole batched queue, rather than one message per update.
+- **A flush has no time budget.** The work loop renders the update to the end and commits it in the same task, so no event handler can run between the two. The cost is that a very large update blocks input until it is finished.
+- **Scheduling is coalesced** via the `scheduled` flag: many `setState` calls in one tick post a single message rather than one message per update. A flush renders and commits all waiting updates of one container together; `performWork` posts another message only if updates of other containers (or new ones from lifecycles) are left in the queue.
 
 `MessageChannel` is available in every real browser (more universally than `requestIdleCallback` ever was) and in jsdom, so no polyfill is required; the `setTimeout(0)` branch is only a fallback for exotic environments without it. Because the reconciler no longer depends on `requestIdleCallback`, the old `requestIdleCallback`/`cancelIdleCallback` polyfill was removed from `src/index.ts`.
 
@@ -451,7 +441,7 @@ Three dependency-free helpers in `elements.ts` give consumers React-parity eleme
 
 <h2 id="fiber-reconciler">Fiber Reconciler — <code>src/core/reconciler.ts</code></h2>
 
-The reconciler is the heart of ANUVerzum. It implements a fiber-based architecture inspired by React's reconciler, spreading rendering work across multiple [MessageChannel](#scheduler) macro-tasks so the browser stays responsive between slices.
+The reconciler is the heart of ANUVerzum. It implements a fiber-based architecture inspired by React's reconciler, scheduling every update in a [MessageChannel](#scheduler) macro-task and rendering it to the end without yielding.
 
 <h3 id="fiber-data-structure">The Fiber data structure</h3>
 
@@ -476,8 +466,7 @@ type Fiber = {
 
     // Props and state
     props: Props;
-    partialState?: Record<string, any>;
-    partialStateCallback?: (prevState: any, prevProps: any) => any;
+    stateUpdates?: StateUpdate[];       // pending setState() calls, in call order
     prevState?: Record<string, any>;    // saved before update, passed to componentDidUpdate
 
     // Effect collection
@@ -504,14 +493,11 @@ The **three effect tags** describe what DOM mutation is needed:
 All render requests — both initial renders and re-renders from `setState` — go through a single module-level queue:
 
 ```typescript
-const updateQueue: Array<{
-    from: FiberTag;
-    dom?: Element;        // for HOST_ROOT updates (Anu.render())
-    newProps?: Props;     // for HOST_ROOT updates
-    instance?: any;       // for CLASS_COMPONENT updates (setState)
-    partialState?: Record<string, any>;
-    partialStateCallback?: (prevState: any, prevProps: any) => any;
-}> = [];
+type QueuedUpdate =
+    | { from: typeof HOST_ROOT; dom: Element; newProps: Props; instance?: undefined }
+    | { from: typeof CLASS_COMPONENT; instance: any; stateUpdate: StateUpdate };
+
+const updateQueue: QueuedUpdate[] = [];
 ```
 
 `Anu.render()` pushes a `HOST_ROOT` entry. `setState()` pushes a `CLASS_COMPONENT` entry. Work is not started immediately — `scheduleWork()` posts a [MessageChannel](#scheduler) macro-task, and the reconciler processes the queue when that task runs.
@@ -520,22 +506,24 @@ const updateQueue: Array<{
 
 ```
 scheduleWork()  →  MessageChannel macro-task
-    └── performWork(deadline)
-            └── workLoop(deadline)
+    └── performWork()
+            └── workLoop()
                     ├── resetNextUnitOfWork()   ← pulls from updateQueue
-                    ├── while (nextUnitOfWork && deadline.timeRemaining() > 1ms)
+                    ├── while (nextUnitOfWork)
                     │       nextUnitOfWork = performUnitOfWork(nextUnitOfWork)
                     └── if (pendingCommit) commitAllWork(pendingCommit)
 ```
 
-**`resetNextUnitOfWork()`** pops the oldest entry from `updateQueue` and synthesizes a `HOST_ROOT` fiber as the starting point for the traversal. For `CLASS_COMPONENT` updates, it walks up the fiber tree via `getRoot()` to find the root and stores the `partialState` on the fiber before beginning.
+**`resetNextUnitOfWork()`** takes **every** waiting update of one container — the container of the oldest entry — and combines them into a single pass. Updates of other containers go back to the queue and get their own macro-task. Updates whose instance has been unmounted (`__fiber === null`) are dropped. The `setState` updates are appended to `fiber.stateUpdates` in call order; of several `Anu.render()` calls the last one wins. It then synthesizes a `HOST_ROOT` fiber as the starting point for the traversal. So the `setState` calls of one tick, on one or several components of a root, cause one render pass, one commit and one `componentDidUpdate` per component. For a class update the root comes from `getRoot(instance.__fiber)`, not from `container._rootContainerFiber`: with the sync scheduler, a `setState` in `componentWillUnmount` runs during the commit, when `_rootContainerFiber` is still the old tree.
+
+If a flush throws (a render error without a boundary), `performWork` drops the unfinished pass and still schedules the remaining queue, so an error in one root does not hold back the updates of another.
 
 **`performUnitOfWork(wipFiber)`** does a depth-first traversal of the fiber tree:
 1. Call `beginWork(wipFiber)` to process the current fiber and reconcile its children.
 2. If there is a `child`, return it (go deeper).
 3. Otherwise, call `completeWork(wipFiber)` and return `sibling` or walk up to the parent, completing each ancestor until a sibling is found.
 
-**`ENOUGH_TIME = 1`** is the minimum remaining time in milliseconds. If less than 1 ms remains in the current slice of the synthesized 5 ms [frame budget](#scheduler), the loop pauses and re-schedules via `scheduleWork()` — posting the next macro-task and allowing the browser to remain responsive.
+**The loop never yields inside an update.** `updateClassComponent` and `updateFunctionComponent` assign the new props and state to the instance *before* rendering, while the DOM changes only in `commitAllWork`. If the loop gave control back to the browser in between, an event handler could read `this.props` or `this.state` values that are not on the screen yet: a click on item A would act on item B. Versions up to 7.0.0 sliced the work into 5 ms frames and had this fault. If slicing is ever brought back as an opt-in (like React's `startTransition`), it must also keep uncommitted values away from handlers.
 
 <h3 id="begin-work">Begin work phase</h3>
 
@@ -548,13 +536,13 @@ Sets `wipFiber.stateNode = wipFiber.props.container` (the target DOM node), then
 Creates the real DOM node on first visit (`wipFiber.stateNode = createDomElement(wipFiber, getHostParentDom(wipFiber))` — the parent DOM node decides the namespace, see [SVG support](#svg-support)), then calls `reconcileChildrenArray` with `wipFiber.props.children`.
 
 **`updateFunctionComponent(wipFiber)`**
-Creates a lightweight wrapper instance `{ props, render: type }` on first visit. On subsequent visits, performs an **early bailout** if props reference has not changed and no `partialState` is pending — the child fibers are cloned from the previous tree without re-running the function. A second bailout serves `memo`-wrapped components: when `wipFiber.type.__isMemo` is set and the memo comparator `wipFiber.type.__areEqual(instance.props, wipFiber.props)` returns `true`, the function is likewise skipped via `cloneChildFibers`. (A bailed-out function fiber may keep its `UPDATE` effect tag, but `commitWork` has no `UPDATE` branch for function fibers, so it is a no-op.) Otherwise, calls `instance.render(wipFiber.props)` and reconciles the result.
+Creates a lightweight wrapper instance `{ props, render: type }` on first visit. On subsequent visits, performs an **early bailout** if props reference has not changed — the child fibers are cloned from the previous tree without re-running the function. A second bailout serves `memo`-wrapped components: when `wipFiber.type.__isMemo` is set and the memo comparator `wipFiber.type.__areEqual(instance.props, wipFiber.props)` returns `true`, the function is likewise skipped via `cloneChildFibers`. (A bailed-out function fiber may keep its `UPDATE` effect tag, but `commitWork` has no `UPDATE` branch for function fibers, so it is a no-op.) Otherwise, calls `instance.render(wipFiber.props)` and reconciles the result.
 
 **`updateClassComponent(wipFiber)`**
 - **First visit:** instantiates the class via `new type(props, context)`, binds lifecycle methods (`setState`, `componentDidMount`, `componentDidUpdate`, `componentWillUnmount`), and sets `instance.__fiber = fiber`.
-- **Subsequent visits:** performs an **early bailout** if `wipFiber.props === instance.props` and no `partialState` or `partialStateCallback` is pending (clones children without re-rendering). Because `instance.props` is assigned directly from `wipFiber.props` (same reference, matching the function component pattern), the reference check fires correctly when a parent bails out via `cloneChildFibers` and the child's fiber props are unchanged. The bailout still records `wipFiber.prevState = { ...instance.state }` before cloning: a bailed-out fiber retains its `UPDATE` effect tag (set when its parent reconciled it), so when a **descendant** `setState` re-renders the tree from the root, this ancestor's `componentDidUpdate(prevProps, prevState)` is still enqueued — and must receive a defined `prevState`/`prevProps` (`prevProps` comes from `effect.alternate.props`). Since nothing on this fiber changed, `prevState` equals the current state, matching React.
-- **Normal update:** computes a state *patch* — the object partial state directly, or the return value of `partialStateCallback(prevState, wipFiber.props)` for functional updates — then merges it onto the previous state with `Object.assign({}, instance.state, patch)`. Both forms merge (a functional updater may return only the changed keys, matching React), saves the old state to `wipFiber.prevState` (for `componentDidUpdate`), then calls `instance.render()`. Before rendering, a non-initial-mount fiber with no `effectTag` **stamps `UPDATE` on itself**. This closes the clone-path gap: effect tags are normally stamped by the parent's `reconcileChildrenArray`, but a parent that bailed out via `cloneChildFibers` produces tag-less clones — without the self-stamp, a child re-rendering from its own `setState` beneath such a parent would commit its DOM changes yet never appear in the root's `effects` array, so its `componentDidUpdate` would silently never fire. The stamp restores the invariant that every fiber that re-renders is in the effects list; it never overwrites an existing tag (a parent-stamped `UPDATE` or `PLACEMENT` stands) and never applies on the initial mount (where the parent's reconcile already stamped `PLACEMENT`).
-- **`shouldComponentUpdate` bailout:** after computing `nextProps`/`nextState` but **before** `render()`, if this is not the initial mount and the instance defines `shouldComponentUpdate(nextProps, nextState)` that returns `false`, the update is vetoed. The new props and state are still committed to the instance (matching React — a skipped render does not skip the state transition), `wipFiber.partialState`/`partialStateCallback` are cleared, and the existing subtree is preserved via `cloneChildFibers`. Crucially, `wipFiber.effectTag` is set to `null` so the fiber is **not** bubbled into the root's `effects` array by `completeWork` — this suppresses the `componentDidUpdate` that the inherited `UPDATE` tag would otherwise enqueue, matching React's rule that `componentDidUpdate` does not fire on a vetoed update. The check is skipped on the initial mount (there is no previous render to keep), so a freshly-mounted component always renders. `Anu.PureComponent` opts into this path by implementing `shouldComponentUpdate` as a shallow compare of props and state.
+- **Subsequent visits:** performs an **early bailout** if `wipFiber.props === instance.props` and no `stateUpdates` are pending (clones children without re-rendering). Because `instance.props` is assigned directly from `wipFiber.props` (same reference, matching the function component pattern), the reference check fires correctly when a parent bails out via `cloneChildFibers` and the child's fiber props are unchanged. The bailout still records `wipFiber.prevState = { ...instance.state }` before cloning: a bailed-out fiber retains its `UPDATE` effect tag (set when its parent reconciled it), so when a **descendant** `setState` re-renders the tree from the root, this ancestor's `componentDidUpdate(prevProps, prevState)` is still enqueued — and must receive a defined `prevState`/`prevProps` (`prevProps` comes from `effect.alternate.props`). Since nothing on this fiber changed, `prevState` equals the current state, matching React.
+- **Normal update:** applies `wipFiber.stateUpdates` in call order to a copy of `instance.state`. An object is merged; a function is called with the state produced by the updates before it and `wipFiber.props`, and its result is merged. Both forms merge (a functional updater may return only the changed keys, matching React), saves the old state to `wipFiber.prevState` (for `componentDidUpdate`), then calls `instance.render()`. Before rendering, a non-initial-mount fiber with no `effectTag` **stamps `UPDATE` on itself**. This closes the clone-path gap: effect tags are normally stamped by the parent's `reconcileChildrenArray`, but a parent that bailed out via `cloneChildFibers` produces tag-less clones — without the self-stamp, a child re-rendering from its own `setState` beneath such a parent would commit its DOM changes yet never appear in the root's `effects` array, so its `componentDidUpdate` would silently never fire. The stamp restores the invariant that every fiber that re-renders is in the effects list; it never overwrites an existing tag (a parent-stamped `UPDATE` or `PLACEMENT` stands) and never applies on the initial mount (where the parent's reconcile already stamped `PLACEMENT`).
+- **`shouldComponentUpdate` bailout:** after computing `nextProps`/`nextState` but **before** `render()`, if this is not the initial mount and the instance defines `shouldComponentUpdate(nextProps, nextState)` that returns `false`, the update is vetoed. The new props and state are still committed to the instance (matching React — a skipped render does not skip the state transition), `wipFiber.stateUpdates` is cleared, and the existing subtree is preserved via `cloneChildFibers`. Crucially, `wipFiber.effectTag` is set to `null` so the fiber is **not** bubbled into the root's `effects` array by `completeWork` — this suppresses the `componentDidUpdate` that the inherited `UPDATE` tag would otherwise enqueue, matching React's rule that `componentDidUpdate` does not fire on a vetoed update. The check is skipped on the initial mount (there is no previous render to keep), so a freshly-mounted component always renders. `Anu.PureComponent` opts into this path by implementing `shouldComponentUpdate` as a shallow compare of props and state.
 
 <h3 id="reconcile-children">Reconciling children</h3>
 
@@ -572,7 +560,7 @@ The resulting fibers are linked into a sibling-chain as the new children of `wip
 
 **Move detection (`lastPlacedIndex`).** Matching by key means a reused fiber may sit at a *different position* than before, and the `UPDATE` commit path alone only patches props in place — it never repositions DOM. The loop therefore tracks the highest old index seen so far among key-matched fibers (React's `lastPlacedIndex` algorithm): a match whose old index is **greater than or equal to** the running maximum is stationary relative to everything already placed, so the maximum advances; a match whose old index is **lower** has moved backward past an already-placed sibling and gets `moved: true` on the new fiber (keeping its `UPDATE` tag, so props patching and `componentDidUpdate` behave as for any update). Only fibers that fall behind the maximum are marked — reordering `[a,b,c,d]` to `[d,a,b,c]` marks `a,b,c` (each has an old index below `d`'s 3), while `[a,b,c,d]` to `[b,c,d,a]` marks only `a`. Commit then repositions the marked fibers' host DOM (see the `UPDATE` bullet in the commit phase).
 
-**`cloneChildFibers(parentFiber)`** is the fast path when a component bails out early. It copies child fibers verbatim from `parentFiber.alternate` without reconciliation — no effect tags are added, so no DOM mutations are generated. A clone *does* carry over any pending `partialState`/`partialStateCallback`; when such a clone later takes the full-render path in `updateClassComponent`, it self-stamps `UPDATE` (see the normal-update bullet above) so its lifecycles are not lost to the missing parent-stamped tag.
+**`cloneChildFibers(parentFiber)`** is the fast path when a component bails out early. It copies child fibers verbatim from `parentFiber.alternate` without reconciliation — no effect tags are added, so no DOM mutations are generated. A clone *does* carry over any pending `stateUpdates`; when such a clone later takes the full-render path in `updateClassComponent`, it self-stamps `UPDATE` (see the normal-update bullet above) so its lifecycles are not lost to the missing parent-stamped tag.
 
 **`getTag(element)`** determines the fiber tag for a newly created element using two defense-in-depth checks:
 - A string `type` → `HOST_COMPONENT`.
@@ -615,9 +603,11 @@ The resulting fibers are linked into a sibling-chain as the new children of `wip
 
 A class component becomes an **error boundary** by defining `static getDerivedStateFromError(error)` (returns a state patch that renders a fallback) and/or the instance method `componentDidCatch(error, info)` (side effects/logging; `info` is `{ componentStack }`). `isErrorBoundary(fiber)` duck-types both — `typeof fiber.type.getDerivedStateFromError === 'function' || typeof fiber.type.prototype?.componentDidCatch === 'function'`. The base `Component` deliberately declares **neither** — not at runtime and not in its type. A subclass adds both as ordinary new members (always legal in TypeScript) and imports the exported `ErrorInfo` type for the second argument; a plain component is therefore never mistaken for a boundary. This is why these hooks cannot follow the empty-default pattern of `componentDidMount`/`componentDidUpdate`/`componentWillUnmount`: those are always safe to invoke as no-ops, but an empty `componentDidCatch`/`getDerivedStateFromError` on the base prototype would make `isErrorBoundary` true for *every* component. `findErrorBoundary(start, skip?)` walks the `.parent` chain from `start` and returns the nearest boundary fiber not in the `skip` set.
 
-- **Render-phase errors.** `workLoop` wraps `performUnitOfWork` in try/catch. On a throw, `handleRenderError(failedFiber, error)` finds the nearest boundary **above** the failed fiber (search starts at `failedFiber.parent`, so a boundary never catches its own render error), skipping any boundary already in the module-level `boundariesHandlingError` set. If none exists, it resets globals and rethrows (the error propagates out of the scheduler, as React unmounts on an uncaught error). Otherwise it: adds the boundary instance to `boundariesHandlingError`; calls `getDerivedStateFromError(error)` for the fallback patch; queues `componentDidCatch` into `componentLifecyclesQueue` (so it runs at the fallback commit, after the DOM reflects the fallback); and recovers **in place** — resets the boundary fiber's `child` (discarding the aborted subtree, none of which was committed) and `effects` (discarding partial effects), stamps the patch onto `wipFiber.partialState` (which both defeats the props-reference bail-out and is applied as the state delta), and **returns the boundary fiber** so the same pass re-renders it. Because recovery re-renders the *existing* boundary fiber rather than restarting from the root, the boundary instance and every ancestor fiber survive — which is what keeps app chrome (`Header`/`Footer`) mounted while only the failing region swaps to its fallback. The `boundariesHandlingError` set is what prevents an infinite loop when a fallback itself throws: the same boundary is skipped on the next catch, so the error re-propagates to the next boundary up (or out).
+- **Render-phase errors.** `workLoop` wraps `performUnitOfWork` in try/catch. On a throw, `handleRenderError(failedFiber, error)` finds the nearest boundary **above** the failed fiber (search starts at `failedFiber.parent`, so a boundary never catches its own render error), skipping any boundary already in the module-level `boundariesHandlingError` set. If none exists, it resets globals and rethrows (the error propagates out of the scheduler, as React unmounts on an uncaught error). Otherwise it: adds the boundary instance to `boundariesHandlingError`; calls `getDerivedStateFromError(error)` for the fallback patch; queues `componentDidCatch` into `componentLifecyclesQueue` (so it runs at the fallback commit, after the DOM reflects the fallback); and recovers **in place** — resets the boundary fiber's `child` (discarding the aborted subtree, none of which was committed) and `effects` (discarding partial effects), rolls back the aborted instances (see below), stamps the patch onto `wipFiber.stateUpdates` (which both defeats the props-reference bail-out and is applied as the state delta), and **returns the boundary fiber** so the same pass re-renders it. Because recovery re-renders the *existing* boundary fiber rather than restarting from the root, the boundary instance and every ancestor fiber survive — which is what keeps app chrome (`Header`/`Footer`) mounted while only the failing region swaps to its fallback. The `boundariesHandlingError` set is what prevents an infinite loop when a fallback itself throws: the same boundary is skipped on the next catch, so the error re-propagates to the next boundary up (or out).
 
-- **Commit-phase errors.** `flushComponentLifecyclesQueue` wraps each callback in try/catch; a throwing `componentDidMount`/`componentDidUpdate` routes to `handleCommitError(fiber, error)`. Since the tree is already committed (fibers have valid `__fiber`), this path calls `componentDidCatch` immediately and pushes a normal boundary update (`{ from: CLASS_COMPONENT, instance, partialState }`) onto `updateQueue` **without** calling `scheduleWork` — the enclosing `performWork` tail (or ATL's `flushSync` loop) picks it up on the next pass, avoiding commit-time re-entrancy. If no boundary is found, the error is logged.
+- **Rollback.** Before the retry, `rollBackAbortedWork` restores the previous `props`, `state` and `__fiber` of every instance the aborted pass had already rendered below the boundary. The retry starts again from the committed fibers, which still carry their `stateUpdates`, so without the rollback a component that survives in the fallback would have its functional updates applied twice (a batch can update a component *and* make its sibling throw).
+
+- **Commit-phase errors.** `flushComponentLifecyclesQueue` wraps each callback in try/catch; a throwing `componentDidMount`/`componentDidUpdate` routes to `handleCommitError(fiber, error)`. Since the tree is already committed (fibers have valid `__fiber`), this path calls `componentDidCatch` immediately and pushes a normal boundary update (`{ from: CLASS_COMPONENT, instance, stateUpdate }`) onto `updateQueue` **without** calling `scheduleWork` — the enclosing `performWork` tail (or ATL's `flushSync` loop) picks it up on the next pass, avoiding commit-time re-entrancy. If no boundary is found, the error is logged.
 
 `boundariesHandlingError` is cleared at the end of every successful `commitAllWork` (and in `__testing.resetGlobals`), so a boundary that has recovered can catch a fresh error later. `getDerivedStateFromError` is the state-fallback mechanism; a `componentDidCatch`-only boundary that changes no state re-renders the same throwing children, is then skipped, and the error propagates upward — matching React's guidance to derive fallback state from `getDerivedStateFromError`.
 
@@ -631,11 +621,7 @@ export const render = (elements: AnuElement | AnuElement[], containerDom: Elemen
 export const createRef = <T = any>(): Ref<T>;
 
 // Called internally by Component.setState() — schedules a class component update
-export const scheduleUpdate = (
-    instance: any,
-    partialState: Record<string, any>,
-    partialStateCallback?: (prevState: any, prevProps: any) => any
-): void;
+export const scheduleUpdate = (instance: any, stateUpdate: StateUpdate): void;
 
 // Render a subtree into an arbitrary DOM node while keeping it in the React fiber tree
 export const createPortal = (children: AnuNode, container: Element): AnuElement;
@@ -742,16 +728,7 @@ export abstract class Component<
     }
 
     setState(partialState: Partial<S> | ((prevState: S, prevProps: P) => Partial<S>) = {}): void {
-        let partialStateObject: Partial<S> = {};
-        let partialStateCallback: ((prevState: S, prevProps: P) => Partial<S>) | undefined;
-
-        if (typeof partialState === 'object') {
-            partialStateObject = { ...partialStateObject, ...partialState };
-        } else if (typeof partialState === 'function') {
-            partialStateCallback = partialState;
-        }
-
-        scheduleUpdate(this, partialStateObject, partialStateCallback);
+        scheduleUpdate(this, typeof partialState === 'function' ? partialState : { ...partialState });
     }
 
     abstract render(): AnuNode;
@@ -1846,7 +1823,7 @@ ATL uses plain Jest assertions; it adds no custom matchers. Every query comes in
 
 <h3 id="atl-sync-scheduler">The synchronous scheduler problem</h3>
 
-ANUVerzum's reconciler defers all work to a [MessageChannel](#scheduler) macro-task. In a real browser this yields between slices. In Jest/jsdom that macro-task would still resolve asynchronously, so assertions that follow a `render`/`setState` in the same tick would require explicit flushing in every test.
+ANUVerzum's reconciler defers all work to a [MessageChannel](#scheduler) macro-task. In Jest/jsdom that macro-task still resolves asynchronously, so assertions that follow a `render`/`setState` in the same tick would require explicit flushing in every test.
 
 **Solution**: `src/testing/act.ts` swaps the reconciler's scheduler for a synchronous one before any tests run, through the `__testing` seam:
 
@@ -1861,14 +1838,14 @@ export const installSyncScheduler = (): void => {
 };
 ```
 
-`__testing.installSyncScheduler()` points the reconciler's `scheduleWork` at `() => performWork(SYNC_DEADLINE)` (a deadline reporting `timeRemaining() => 999`), so every `Anu.render()` and `setState()` reconciles synchronously in-call instead of posting a macro-task. `uninstallSyncScheduler()` restores the production MessageChannel scheduler. The swap is installed once in `jest.setup.ts` via `setupFilesAfterEnv`, so it applies to every test file automatically — and because it drives the reconciler's own seam rather than overriding `window.requestIdleCallback`, no real macro-tasks leak between tests.
+`__testing.installSyncScheduler()` points the reconciler's `scheduleWork` directly at `performWork`, so every `Anu.render()` and `setState()` reconciles synchronously in-call instead of posting a macro-task. `uninstallSyncScheduler()` restores the production MessageChannel scheduler. The swap is installed once in `jest.setup.ts` via `setupFilesAfterEnv`, so it applies to every test file automatically — and because it drives the reconciler's own seam rather than overriding `window.requestIdleCallback`, no real macro-tasks leak between tests.
 
 **Safety net — `__testing.flushSync()`**: After every `act()` call, `flushEffects()` calls `__testing.flushSync()` from the reconciler to drain any remaining work:
 
 ```typescript
 flushSync(): void {
     while (updateQueue.length > 0 || isNotNullish(nextUnitOfWork)) {
-        workLoop(SYNC_DEADLINE);
+        workLoop();
     }
 
     nextUnitOfWork = null;

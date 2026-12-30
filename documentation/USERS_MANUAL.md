@@ -623,6 +623,8 @@ It takes <strong>ONE</strong> argument which can either be:
         setState(partialState: Partial<S> | SetStateCallbackType<S, P>): void;
         ```
 
+- <code>setState()</code> calls made together (e.g. in the same event handler) are applied in call order and cause <strong>one</strong> render and <strong>one</strong> <code>componentDidUpdate()</code>, which receives the state from before the first call. This also holds for calls on several components of the same root.
+The <code>state</code> does not change until that render, so use the callback form if the new value depends on the previous one: each callback receives the result of the calls before it.
 - <strong>NEVER</strong> use <code>setState()</code> in <code>constructor()</code> or <code>componentWillUnmount()</code>!
 - The <code>setState()</code> can be called in <code>componentDidMount()</code> and <code>componentDidUpdate()</code>, but only in condition - as you would do in React
 

@@ -21,7 +21,7 @@ const UPDATE = 3;
 
 type EffectTag = typeof PLACEMENT | typeof DELETION | typeof UPDATE;
 
-const ENOUGH_TIME = 1;
+type StateUpdate = Record<string, any> | ((prevState: any, prevProps: any) => any);
 
 type Fiber = {
     type?: ElementType;
@@ -37,19 +37,15 @@ type Fiber = {
     effects?: Fiber[];
     effectTag?: EffectTag | null;
     moved?: boolean;
-    partialState?: Record<string, any>;
-    partialStateCallback?: (prevState: any, prevProps: any) => any;
+    stateUpdates?: StateUpdate[];
     prevState?: Record<string, any>;
 };
 
-const updateQueue: Array<{
-    from: FiberTag;
-    dom?: Element;
-    newProps?: Props;
-    instance?: any;
-    partialState?: Record<string, any>;
-    partialStateCallback?: (prevState: any, prevProps: any) => any;
-}> = [];
+type QueuedUpdate =
+    | { from: typeof HOST_ROOT; dom: Element; newProps: Props; instance?: undefined }
+    | { from: typeof CLASS_COMPONENT; instance: any; stateUpdate: StateUpdate };
+
+const updateQueue: QueuedUpdate[] = [];
 
 let nextUnitOfWork: Fiber | null | undefined = null;
 let pendingCommit: Fiber | null = null;
@@ -111,6 +107,32 @@ const buildComponentStack = (fiber: Fiber | null | undefined): string => {
     return `\n${lines.join('\n')}`;
 };
 
+const rollBackAbortedWork = (boundary: Fiber): void => {
+    const stack: Array<Fiber | undefined> = [boundary.child];
+
+    while (stack.length > 0) {
+        const fiber = stack.pop();
+
+        if (!fiber) {
+            continue;
+        }
+
+        stack.push(fiber.sibling, fiber.child);
+
+        if (!fiber.alternate) {
+            continue;
+        }
+
+        if (fiber.tag === FUNCTION_COMPONENT) {
+            fiber.stateNode.props = fiber.alternate.props;
+        } else if (fiber.tag === CLASS_COMPONENT && fiber.prevState) {
+            fiber.stateNode.props = fiber.alternate.props;
+            fiber.stateNode.state = fiber.prevState;
+            fiber.stateNode.__fiber = fiber.alternate;
+        }
+    }
+};
+
 const handleRenderError = (failedFiber: Fiber | null | undefined, error: unknown): Fiber => {
     const boundary = failedFiber ? findErrorBoundary(failedFiber.parent, boundariesHandlingError) : null;
 
@@ -135,7 +157,8 @@ const handleRenderError = (failedFiber: Fiber | null | undefined, error: unknown
         });
     }
 
-    boundary.partialState = patch || {};
+    rollBackAbortedWork(boundary);
+    boundary.stateUpdates = [patch || {}];
     boundary.child = undefined;
     boundary.effects = [];
     pendingCommit = null;
@@ -167,7 +190,7 @@ const handleCommitError = (fiber: Fiber | undefined, error: unknown): void => {
     updateQueue.push({
         from: CLASS_COMPONENT,
         instance,
-        partialState: patch || {}
+        stateUpdate: patch || {}
     });
 };
 
@@ -181,41 +204,49 @@ const getRoot = (fiber: Fiber): Fiber => {
     return node;
 };
 
+const getUpdateRoot = (update: QueuedUpdate): Fiber =>
+    update.from === HOST_ROOT ? (update.dom as any)._rootContainerFiber : getRoot(update.instance.__fiber);
+
+const getUpdateContainer = (update: QueuedUpdate): Element =>
+    update.from === HOST_ROOT ? update.dom : getUpdateRoot(update).stateNode;
+
 const resetNextUnitOfWork = (): void => {
-    const update = updateQueue.shift();
+    const updates = updateQueue.splice(0).filter(({ from, instance }) => from === HOST_ROOT || instance.__fiber);
 
-    if (!update) {
+    if (updates.length === 0) {
         return;
     }
 
-    if (update.from === CLASS_COMPONENT && !update.instance.__fiber) {
-        return;
-    }
+    const container = getUpdateContainer(updates[0]);
+    const root = getUpdateRoot(updates[0]);
+    let newProps: Props | undefined;
 
-    if (update.partialState) {
-        update.instance.__fiber.partialState = update.partialState;
-    }
-
-    if (update.partialStateCallback) {
-        update.instance.__fiber.partialStateCallback = update.partialStateCallback;
-    }
-
-    const root = update.from === HOST_ROOT ? (update.dom as any)._rootContainerFiber : getRoot(update.instance.__fiber);
+    updates.forEach((update) => {
+        if (getUpdateContainer(update) !== container) {
+            updateQueue.push(update);
+        } else if (update.from === HOST_ROOT) {
+            newProps = update.newProps;
+        } else {
+            const fiber: Fiber = update.instance.__fiber;
+            fiber.stateUpdates = fiber.stateUpdates || [];
+            fiber.stateUpdates.push(update.stateUpdate);
+        }
+    });
 
     nextUnitOfWork = {
         tag: HOST_ROOT,
-        stateNode: update.dom || root.stateNode,
-        props: update.newProps || root.props,
+        stateNode: container,
+        props: newProps || root.props,
         alternate: root
     };
 };
 
-const workLoop = (deadline: IdleDeadline): void => {
+const workLoop = (): void => {
     if (!nextUnitOfWork) {
         resetNextUnitOfWork();
     }
 
-    while (nextUnitOfWork && deadline.timeRemaining() > ENOUGH_TIME) {
+    while (nextUnitOfWork) {
         try {
             nextUnitOfWork = performUnitOfWork(nextUnitOfWork);
         } catch (error) {
@@ -228,35 +259,26 @@ const workLoop = (deadline: IdleDeadline): void => {
     }
 };
 
-const performWork = (deadline: IdleDeadline): void => {
-    workLoop(deadline);
-
-    if (nextUnitOfWork || updateQueue.length > 0) {
-        scheduleWork();
+const performWork = (): void => {
+    try {
+        workLoop();
+    } catch (error) {
+        nextUnitOfWork = null;
+        pendingCommit = null;
+        throw error;
+    } finally {
+        if (updateQueue.length > 0) {
+            scheduleWork();
+        }
     }
 };
-
-const FRAME_BUDGET = 5;
-
-const now = (): number =>
-    typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
-
-let frameDeadline = 0;
-
-const FRAME_DEADLINE: IdleDeadline = {
-    didTimeout: false,
-    timeRemaining: () => Math.max(0, frameDeadline - now())
-};
-
-const SYNC_DEADLINE: IdleDeadline = { didTimeout: false, timeRemaining: () => 999 };
 
 const createMacroTaskScheduler = (): (() => void) => {
     let scheduled = false;
 
     const flush = (): void => {
         scheduled = false;
-        frameDeadline = now() + FRAME_BUDGET;
-        performWork(FRAME_DEADLINE);
+        performWork();
     };
 
     let post: () => void;
@@ -282,10 +304,6 @@ const createMacroTaskScheduler = (): (() => void) => {
 };
 
 const defaultScheduleWork = createMacroTaskScheduler();
-
-const syncScheduleWork = (): void => {
-    performWork(SYNC_DEADLINE);
-};
 
 let scheduleWork: () => void = defaultScheduleWork;
 
@@ -352,15 +370,11 @@ const updateFunctionComponent = (wipFiber: Fiber): void => {
 
     if (instance === null) {
         instance = wipFiber.stateNode = { props: wipFiber.props, render: wipFiber.type };
-    } else if (wipFiber.props === instance.props && !wipFiber.partialState) {
+    } else if (wipFiber.props === instance.props) {
         cloneChildFibers(wipFiber);
 
         return;
-    } else if (
-        (wipFiber.type as any).__isMemo &&
-        !wipFiber.partialState &&
-        (wipFiber.type as any).__areEqual(instance.props, wipFiber.props)
-    ) {
+    } else if ((wipFiber.type as any).__isMemo && (wipFiber.type as any).__areEqual(instance.props, wipFiber.props)) {
         cloneChildFibers(wipFiber);
 
         return;
@@ -401,29 +415,28 @@ const updateClassComponent = (wipFiber: Fiber): void => {
         if ((wipFiber.type as any).prototype.componentWillUnmount) {
             wipFiber.stateNode.componentWillUnmount = wipFiber.stateNode.componentWillUnmount.bind(wipFiber.stateNode);
         }
-    } else if (wipFiber.props === instance.props && !wipFiber.partialState && !wipFiber.partialStateCallback) {
-        wipFiber.prevState = { ...instance.state };
+    } else if (wipFiber.props === instance.props && !wipFiber.stateUpdates) {
+        wipFiber.prevState = wipFiber.prevState || { ...instance.state };
         cloneChildFibers(wipFiber);
 
         return;
     }
 
-    const statePatch = wipFiber.partialStateCallback
-        ? wipFiber.partialStateCallback(instance.state, wipFiber.props)
-        : wipFiber.partialState;
-    const nextState = Object.assign({}, instance.state, statePatch);
     const nextProps = wipFiber.props;
+    const nextState = { ...instance.state };
+    wipFiber.stateUpdates?.forEach((update) => {
+        Object.assign(nextState, typeof update === 'function' ? update({ ...nextState }, nextProps) : update);
+    });
 
     if (
         !isInitialMount &&
         typeof instance.shouldComponentUpdate === 'function' &&
         instance.shouldComponentUpdate(nextProps, nextState) === false
     ) {
-        wipFiber.prevState = { ...instance.state };
+        wipFiber.prevState = wipFiber.prevState || { ...instance.state };
         instance.props = nextProps;
         instance.state = nextState;
-        wipFiber.partialState = undefined;
-        delete wipFiber.partialStateCallback;
+        wipFiber.stateUpdates = undefined;
         wipFiber.effectTag = null;
         wipFiber.stateNode.__fiber = wipFiber;
         cloneChildFibers(wipFiber);
@@ -435,11 +448,10 @@ const updateClassComponent = (wipFiber: Fiber): void => {
         wipFiber.effectTag = UPDATE;
     }
 
-    wipFiber.prevState = { ...instance.state };
+    wipFiber.prevState = wipFiber.prevState || { ...instance.state };
     instance.props = nextProps;
     instance.state = nextState;
-    wipFiber.partialState = undefined;
-    delete wipFiber.partialStateCallback;
+    wipFiber.stateUpdates = undefined;
     wipFiber.stateNode.__fiber = wipFiber;
     const newChildElements = wipFiber.stateNode.render();
     reconcileChildrenArray(wipFiber, newChildElements);
@@ -499,13 +511,9 @@ const reconcileChildrenArray = (wipFiber: Fiber, newChildElements: any): void =>
                 props: element.props,
                 parent: wipFiber,
                 alternate: matchedOldFiber,
-                partialState: matchedOldFiber.partialState,
+                stateUpdates: matchedOldFiber.stateUpdates,
                 effectTag: UPDATE
             };
-
-            if (matchedOldFiber.partialStateCallback) {
-                newFiber.partialStateCallback = matchedOldFiber.partialStateCallback;
-            }
 
             if (matched.index < lastPlacedIndex) {
                 newFiber.moved = true;
@@ -619,14 +627,10 @@ const cloneChildFibers = (parentFiber: Fiber): void => {
             ref: oldChild.ref,
             stateNode: oldChild.stateNode,
             props: oldChild.props,
-            partialState: oldChild.partialState,
+            stateUpdates: oldChild.stateUpdates,
             alternate: oldChild,
             parent: parentFiber
         };
-
-        if (oldChild.partialStateCallback) {
-            newChild.partialStateCallback = oldChild.partialStateCallback;
-        }
 
         if (prevChild) {
             prevChild.sibling = newChild;
@@ -860,23 +864,8 @@ export const createPortal = (children: AnuNode, container: Element): AnuElement 
     ref: null
 });
 
-export const scheduleUpdate = (
-    instance: any,
-    partialState: Record<string, any>,
-    partialStateCallback?: (prevState: any, prevProps: any) => any
-): void => {
-    const updateFiber: (typeof updateQueue)[number] = {
-        from: CLASS_COMPONENT,
-        instance,
-        partialState
-    };
-
-    if (partialStateCallback) {
-        updateFiber.partialStateCallback = partialStateCallback;
-    }
-
-    updateQueue.push(updateFiber);
-
+export const scheduleUpdate = (instance: any, stateUpdate: StateUpdate): void => {
+    updateQueue.push({ from: CLASS_COMPONENT, instance, stateUpdate });
     scheduleWork();
 };
 
@@ -910,7 +899,7 @@ export const __testing = {
         }
 
         while (updateQueue.length > 0 || isNotNullish(nextUnitOfWork)) {
-            workLoop(SYNC_DEADLINE);
+            workLoop();
         }
 
         nextUnitOfWork = null;
@@ -921,7 +910,7 @@ export const __testing = {
             return;
         }
 
-        scheduleWork = syncScheduleWork;
+        scheduleWork = performWork;
     },
     uninstallSyncScheduler(): void {
         if (process.env.NODE_ENV !== 'test') {

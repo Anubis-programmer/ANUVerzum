@@ -18,16 +18,7 @@ export abstract class Component<P extends Record<string, any> = Props, S extends
     }
 
     setState(partialState: Partial<S> | ((prevState: S, prevProps: P) => Partial<S>) = {}): void {
-        let partialStateObject: Partial<S> = {};
-        let partialStateCallback: ((prevState: S, prevProps: P) => Partial<S>) | undefined;
-
-        if (typeof partialState === 'object') {
-            partialStateObject = { ...partialStateObject, ...partialState };
-        } else if (typeof partialState === 'function') {
-            partialStateCallback = partialState;
-        }
-
-        scheduleUpdate(this, partialStateObject, partialStateCallback);
+        scheduleUpdate(this, typeof partialState === 'function' ? partialState : { ...partialState });
     }
 
     abstract render(): AnuNode;
