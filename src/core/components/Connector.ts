@@ -1,6 +1,6 @@
 import { createElement } from '../elements';
 import { Component } from './Component';
-import { AnuElement, AnuChild, Props, ComponentConstructor, toChildArray } from '../elements';
+import { AnuElement, AnuNode, Props, ComponentConstructor } from '../elements';
 
 type StoreShape = {
     getState: () => any;
@@ -58,8 +58,8 @@ class Provider extends Component<ConnectorProviderProps> {
         providerStore.setContext({ ...this.context });
     }
 
-    render(): AnuChild[] {
-        return toChildArray(this.props.children);
+    render(): AnuNode {
+        return this.props.children;
     }
 }
 

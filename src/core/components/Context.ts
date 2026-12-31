@@ -1,6 +1,6 @@
 import { deepEqual } from '../../misc/utils';
 import { Component } from './Component';
-import { AnuElement, AnuChild, Props, toChildArray } from '../elements';
+import { AnuElement, AnuNode, Props, toChildArray } from '../elements';
 
 export type ContextValue<T> = {
     value: Partial<T>;
@@ -52,8 +52,8 @@ export const createContext = <T extends Record<string, any> = Record<string, any
             }
         }
 
-        render(): AnuChild[] {
-            return toChildArray(this.props.children);
+        render(): AnuNode {
+            return this.props.children;
         }
     }
 

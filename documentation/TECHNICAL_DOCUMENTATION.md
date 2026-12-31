@@ -425,14 +425,14 @@ This object is lightweight and immutable by convention — the reconciler reads 
 
 Normalization is deferred to consumption time, in two helpers exported from `elements.ts`:
 
-- **`normalizeChildren(children)`** — used by the reconciler's `reconcileChildrenArray`. It recursively flattens nested arrays, drops `null`/`undefined`/booleans (`false` *and* `true`), wraps plain `string`/`number` values in a `TEXT_ELEMENT` node (`{ type: TEXT_ELEMENT, props: { nodeValue: String(value) }, key: null, ref: null }`), wraps bare function children via `createElement(fn, fn.props || {})`, and passes existing `AnuElement` objects through unchanged. This is why conditional rendering still works (`{cond && <El/>}` renders nothing for `false` *or* `undefined`), `0` renders as `"0"`, and `''` produces an empty text node.
-- **`toChildArray(children)`** — the same flatten-and-filter pass *without* the `TEXT_ELEMENT`/function wrapping. Components that introspect their children (`Context` Provider/Consumer, `Connector`/`Anulytics` `Provider`, `Fragment`, `Feature`'s `resolveDefault`) call this to coerce the raw `props.children` (which may be a single value, an array, or `undefined`) into a filtered array while still exposing the raw values — e.g. the `Context` Consumer reads its render-prop function directly as `children[0]`. None of these wrapper components enforce a child *count* any more: `Context`/`Connector`/`Anulytics` `Provider` and `Fragment` all render whatever children they receive (zero, one, or many — React parity); the `Context` Consumer is the only one with a child constraint, and it validates that the single render-prop is a *function*, not the count.
+- **`toSlots(children)`** — used by the reconciler's `reconcileChildrenArray`. It returns a flat list of `{ element, slot }`, where `slot` is the place of the child in the children *as written* (see <a href="#child-slots">Child slots</a>). It recursively flattens nested arrays, drops `null`/`undefined`/booleans (`false` *and* `true`), wraps plain `string`/`number` values in a `TEXT_ELEMENT` node (`{ type: TEXT_ELEMENT, props: { nodeValue: String(value) }, key: null, ref: null }`), wraps bare function children via `createElement(fn, fn.props || {})`, and passes existing `AnuElement` objects through unchanged. This is why conditional rendering still works (`{cond && <El/>}` renders nothing for `false` *or* `undefined`), `0` renders as `"0"`, and `''` produces an empty text node.
+- **`toChildArray(children)`** — the same flatten-and-filter pass *without* the `TEXT_ELEMENT`/function wrapping. Code that introspects children (the `Context` Consumer, `Children`) calls this to coerce the raw `props.children` (which may be a single value, an array, or `undefined`) into a filtered array while still exposing the raw values — e.g. the `Context` Consumer reads its render-prop function directly as `children[0]`. A component that only passes its children on (`Context`/`Connector`/`Anulytics` `Provider`, `Fragment`, `Feature`'s `resolveDefault`) must **not** call it: the empty places would be lost before the reconciler sees them. It returns `props.children` unchanged. None of these wrapper components enforce a child *count* any more: `Context`/`Connector`/`Anulytics` `Provider` and `Fragment` all render whatever children they receive (zero, one, or many — React parity); the `Context` Consumer is the only one with a child constraint, and it validates that the single render-prop is a *function*, not the count.
 
 <h4>Element introspection toolkit — <code>cloneElement</code>, <code>isValidElement</code>, <code>Children</code></h4>
 
 Three dependency-free helpers in `elements.ts` give consumers React-parity element introspection. They are exported from the barrel and hung on the `Anu` default object; none of them require a reconciler change.
 
-- **`cloneElement(element, config?, ...children)`** — derives a *new* `AnuElement` from an existing one. It builds `props` via `Object.assign({}, element.props, config || {})` (config wins), so the original element is never mutated. New trailing arguments replace `props.children`; with none passed, the original children are kept. `key`/`ref` are read with the same `isNotNullish(config) && isNotNullish(config.key)` guard `createElement` uses — taken from `config` when present, otherwise carried over from the source element — then deleted from `props`. Because the result is an ordinary descriptor, it flows through `normalizeChildren` → `reconcileChildrenArray` unchanged and an injected `ref` attaches via the existing PLACEMENT/UPDATE effect path. This is the primitive behind props/aria injection into composed children.
+- **`cloneElement(element, config?, ...children)`** — derives a *new* `AnuElement` from an existing one. It builds `props` via `Object.assign({}, element.props, config || {})` (config wins), so the original element is never mutated. New trailing arguments replace `props.children`; with none passed, the original children are kept. `key`/`ref` are read with the same `isNotNullish(config) && isNotNullish(config.key)` guard `createElement` uses — taken from `config` when present, otherwise carried over from the source element — then deleted from `props`. Because the result is an ordinary descriptor, it flows through `toSlots` → `reconcileChildrenArray` unchanged and an injected `ref` attaches via the existing PLACEMENT/UPDATE effect path. This is the primitive behind props/aria injection into composed children.
 - **`isValidElement(value)`** — a type guard (`value is AnuElement`) that is `true` only for a non-null object carrying both a `type` and a `props` key. Used to skip text/number children safely before cloning.
 - **`Children`** — thin wrappers over `toChildArray` so consumers get the same flatten-and-filter normalization the renderer uses: `toArray`, `count`, `map`, `forEach`, and `only` (which throws unless there is exactly one child and `isValidElement` accepts it).
 
@@ -453,6 +453,7 @@ type Fiber = {
     type?: ElementType;         // string tag, function, or class constructor
     tag: FiberTag;              // HOST_COMPONENT | CLASS_COMPONENT | FUNCTION_COMPONENT | HOST_ROOT
     key?: string | null;
+    slot: string;               // place among the children as written; '' on the root
 
     // Linkage — fibers form a linked tree, not a nested object tree
     parent?: Fiber;
@@ -550,13 +551,30 @@ Creates a lightweight wrapper instance `{ props, render: type }` on first visit.
 
 1. Build a `Map<key | index, { fiber, index }>` from all existing child fibers — the entry records each old fiber's **position** alongside the fiber itself.
 2. For each new element:
-    - Look up the old fiber by `element.key ?? i`.
+    - Look up the old fiber by the `slot` of the new child.
     - If found and types match → mark `UPDATE`, carry over `stateNode` and `alternate`.
     - If type mismatch → mark the old fiber `DELETION`, create a new fiber marked `PLACEMENT`.
     - If no old fiber at all → create a new fiber marked `PLACEMENT`.
 3. Any old fibers left in the map (i.e. not matched by any new element) are marked `DELETION`.
 
 The resulting fibers are linked into a sibling-chain as the new children of `wipFiber`.
+
+<h4 id="child-slots">Child slots</h4>
+
+A child is identified by its `slot`, computed by `toSlots` from the children as written, not by its index in the flattened list:
+
+| Children | Slots |
+|---|---|
+| `[false, <A/>]` | `1` (the empty child keeps place `0`) |
+| `[<A/>, [<B/>, <C key="c"/>]]` | `0`, `1/0`, `1/$c` |
+| `<A/>` and `[<A/>]` | `0` in both cases |
+
+- An empty child (`null`, `undefined`, boolean) produces no fiber, but the children after it keep their slots. So `{error && <p/>}` before an `<input>` does not remount the `<input>`.
+- A nested array is a scope of its own, also for keys: equal keys in different nested arrays of one parent do not collide. The `$` prefix keeps a key such as `"0"` apart from position `0`.
+- A lone child counts as the first item of a one-item array, so it is kept when siblings are added after it.
+- Every fiber stores its `slot`. `cloneChildFibers` copies it, otherwise the first real render after a skipped one could not match its children.
+
+Regression tests: `childSlots.test.ts`.
 
 **Move detection (`lastPlacedIndex`).** Matching by key means a reused fiber may sit at a *different position* than before, and the `UPDATE` commit path alone only patches props in place — it never repositions DOM. The loop therefore tracks the highest old index seen so far among key-matched fibers (React's `lastPlacedIndex` algorithm): a match whose old index is **greater than or equal to** the running maximum is stationary relative to everything already placed, so the maximum advances; a match whose old index is **lower** has moved backward past an already-placed sibling and gets `moved: true` on the new fiber (keeping its `UPDATE` tag, so props patching and `componentDidUpdate` behave as for any update). Only fibers that fall behind the maximum are marked — reordering `[a,b,c,d]` to `[d,a,b,c]` marks `a,b,c` (each has an old index below `d`'s 3), while `[a,b,c,d]` to `[b,c,d,a]` marks only `a`. Commit then repositions the marked fibers' host DOM (see the `UPDATE` bullet in the commit phase).
 
@@ -603,9 +621,9 @@ The resulting fibers are linked into a sibling-chain as the new children of `wip
 
 A class component becomes an **error boundary** by defining `static getDerivedStateFromError(error)` (returns a state patch that renders a fallback) and/or the instance method `componentDidCatch(error, info)` (side effects/logging; `info` is `{ componentStack }`). `isErrorBoundary(fiber)` duck-types both — `typeof fiber.type.getDerivedStateFromError === 'function' || typeof fiber.type.prototype?.componentDidCatch === 'function'`. The base `Component` deliberately declares **neither** — not at runtime and not in its type. A subclass adds both as ordinary new members (always legal in TypeScript) and imports the exported `ErrorInfo` type for the second argument; a plain component is therefore never mistaken for a boundary. This is why these hooks cannot follow the empty-default pattern of `componentDidMount`/`componentDidUpdate`/`componentWillUnmount`: those are always safe to invoke as no-ops, but an empty `componentDidCatch`/`getDerivedStateFromError` on the base prototype would make `isErrorBoundary` true for *every* component. `findErrorBoundary(start, skip?)` walks the `.parent` chain from `start` and returns the nearest boundary fiber not in the `skip` set.
 
-- **Render-phase errors.** `workLoop` wraps `performUnitOfWork` in try/catch. On a throw, `handleRenderError(failedFiber, error)` finds the nearest boundary **above** the failed fiber (search starts at `failedFiber.parent`, so a boundary never catches its own render error), skipping any boundary already in the module-level `boundariesHandlingError` set. If none exists, it resets globals and rethrows (the error propagates out of the scheduler, as React unmounts on an uncaught error). Otherwise it: adds the boundary instance to `boundariesHandlingError`; calls `getDerivedStateFromError(error)` for the fallback patch; queues `componentDidCatch` into `componentLifecyclesQueue` (so it runs at the fallback commit, after the DOM reflects the fallback); and recovers **in place** — resets the boundary fiber's `child` (discarding the aborted subtree, none of which was committed) and `effects` (discarding partial effects), rolls back the aborted instances (see below), stamps the patch onto `wipFiber.stateUpdates` (which both defeats the props-reference bail-out and is applied as the state delta), and **returns the boundary fiber** so the same pass re-renders it. Because recovery re-renders the *existing* boundary fiber rather than restarting from the root, the boundary instance and every ancestor fiber survive — which is what keeps app chrome (`Header`/`Footer`) mounted while only the failing region swaps to its fallback. The `boundariesHandlingError` set is what prevents an infinite loop when a fallback itself throws: the same boundary is skipped on the next catch, so the error re-propagates to the next boundary up (or out).
+- **Render-phase errors.** `workLoop` wraps `performUnitOfWork` in try/catch. On a throw, `handleRenderError(failedFiber, error)` finds the nearest boundary **above** the failed fiber (search starts at `failedFiber.parent`, so a boundary never catches its own render error), skipping any boundary already in the module-level `boundariesHandlingError` set. If none exists, it rolls back the whole aborted tree (see below), resets globals and rethrows (the error propagates out of the scheduler). Otherwise it: adds the boundary instance to `boundariesHandlingError`; calls `getDerivedStateFromError(error)` for the fallback patch; queues `componentDidCatch` into `componentLifecyclesQueue` (so it runs at the fallback commit, after the DOM reflects the fallback); and recovers **in place** — resets the boundary fiber's `child` (discarding the aborted subtree, none of which was committed) and `effects` (discarding partial effects), rolls back the aborted instances (see below), stamps the patch onto `wipFiber.stateUpdates` (which both defeats the props-reference bail-out and is applied as the state delta), and **returns the boundary fiber** so the same pass re-renders it. Because recovery re-renders the *existing* boundary fiber rather than restarting from the root, the boundary instance and every ancestor fiber survive — which is what keeps app chrome (`Header`/`Footer`) mounted while only the failing region swaps to its fallback. The `boundariesHandlingError` set is what prevents an infinite loop when a fallback itself throws: the same boundary is skipped on the next catch, so the error re-propagates to the next boundary up (or out).
 
-- **Rollback.** Before the retry, `rollBackAbortedWork` restores the previous `props`, `state` and `__fiber` of every instance the aborted pass had already rendered below the boundary. The retry starts again from the committed fibers, which still carry their `stateUpdates`, so without the rollback a component that survives in the fallback would have its functional updates applied twice (a batch can update a component *and* make its sibling throw).
+- **Rollback.** Before the retry, `rollBackAbortedWork` restores the previous `props`, `state` and `__fiber` of every instance the aborted pass had already rendered below the boundary. The retry starts again from the committed fibers, which still carry their `stateUpdates`, so without the rollback a component that survives in the fallback would have its functional updates applied twice (a batch can update a component *and* make its sibling throw). An instance that the aborted pass created has no previous fiber: its `__fiber` is set to `null`, so its later `setState` calls are dropped, as after an unmount. Without a boundary, the whole aborted tree is rolled back from its root before the error is rethrown, so the screen and the instances stay at the last committed state. The updates that caused the error stay pending on the committed fibers: every later update of that root throws again until the cause is corrected (React unmounts the whole tree instead). Regression tests: `uncaughtRenderError.test.ts`.
 
 - **Commit-phase errors.** `flushComponentLifecyclesQueue` wraps each callback in try/catch; a throwing `componentDidMount`/`componentDidUpdate` routes to `handleCommitError(fiber, error)`. Since the tree is already committed (fibers have valid `__fiber`), this path calls `componentDidCatch` immediately and pushes a normal boundary update (`{ from: CLASS_COMPONENT, instance, stateUpdate }`) onto `updateQueue` **without** calling `scheduleWork` — the enclosing `performWork` tail (or ATL's `flushSync` loop) picks it up on the next pass, avoiding commit-time re-entrancy. If no boundary is found, the error is logged.
 
@@ -765,13 +783,13 @@ export abstract class Component<
 
 ```typescript
 export class Fragment extends Component {
-    render(): AnuChild[] {
-        return toChildArray(this.props.children);
+    render(): AnuNode {
+        return this.props.children;
     }
 }
 ```
 
-`toChildArray` coerces the raw `props.children` (a single value, an array, or `undefined`) into a filtered array regardless of how many children were authored. The reconciler handles array returns from `render()` natively — `reconcileChildrenArray` accepts arrays and flattens them into sibling fibers. The `<>...</>` fragment shorthand is wired via `babel-preset.js` (`pragmaFrag: 'Anu.Fragment'`), which transforms it to `Anu.createElement(Anu.Fragment, null, ...)`.
+The raw `props.children` (a single value, an array, or `undefined`) is returned unchanged. The reconciler handles all of these natively — `reconcileChildrenArray` flattens them into sibling fibers, and it needs the empty places to identify the children (see <a href="#child-slots">Child slots</a>). The `<>...</>` fragment shorthand is wired via `babel-preset.js` (`pragmaFrag: 'Anu.Fragment'`), which transforms it to `Anu.createElement(Anu.Fragment, null, ...)`.
 
 <br>
 <hr>
@@ -872,11 +890,11 @@ The function returns four exports for two use cases:
 
 `ContextProvider` is a class component. On construction, it extracts all non-`children` props and stores them as `this.value` — **per instance**, so two Providers of the same context never clobber each other. Each instance also owns its own `subscribers` set (the Consumers resolved to it). On `componentDidUpdate`, it uses `deepEqual` to check whether props have actually changed before updating — this prevents unnecessary re-renders when the parent re-renders but the context value is structurally identical — and then notifies **only its own** subscribers, not every Consumer of the context app-wide.
 
-Its `render()` simply returns `toChildArray(this.props.children)` — **any number of children, matching React** (zero renders nothing; sibling children render directly with no `Fragment` wrapper required). The reconciler flattens the returned array into sibling fibers.
+Its `render()` simply returns `this.props.children` unchanged — **any number of children, matching React** (zero renders nothing; sibling children render directly with no `Fragment` wrapper required). The reconciler flattens the children into sibling fibers and needs the empty places to identify them.
 
 ```typescript
-render(): AnuChild[] {
-    return toChildArray(this.props.children);
+render(): AnuNode {
+    return this.props.children;
 }
 ```
 
@@ -1413,7 +1431,7 @@ const Feature = {
 
 `FeatureToggle` is a class component that reads the `features` map from context and renders `children` if `features[name] === true`, or `defaultComponent` (defaults to `null`) otherwise. `defaultComponent` accepts a single `AnuElement`, an `AnuElement[]`, or `null`.
 
-When `defaultComponent` is a `Fragment` element, `resolveDefault()` unwraps it and returns its children via `toChildArray(Fragment.props.children)` directly. This prevents the reconciler from receiving a Fragment CLASS_COMPONENT as the output of the ContextConsumer render-prop, which would corrupt the surrounding fiber tree (duplicate sibling renders and broken context propagation). `toChildArray` is used because `props.children` is now stored raw — a Fragment with a single child holds that child directly rather than a one-element array.
+When `defaultComponent` is a `Fragment` element, `resolveDefault()` unwraps it and returns its `props.children` directly. This prevents the reconciler from receiving a Fragment CLASS_COMPONENT as the output of the ContextConsumer render-prop, which would corrupt the surrounding fiber tree (duplicate sibling renders and broken context propagation). The children are returned raw, so empty places are kept for the reconciler.
 
 `FeatureToggle` is a class component (not a function component) so that the render-prop passed to `ContextConsumer` always reads `this.props` — the current props at call time. A function component would close over the `name`, `children`, and `defaultComponent` parameters at the time `FeatureToggle` itself was called, and those captured values would become stale if the parent re-rendered with new props before the `ContextConsumer` render-prop fired again.
 
@@ -1426,7 +1444,7 @@ const resolveDefault = (
         !Array.isArray(defaultComponent) &&
         (defaultComponent as AnuElement).type === Fragment
     ) {
-        return toChildArray((defaultComponent as AnuElement).props.children);
+        return (defaultComponent as AnuElement).props.children;
     }
     return defaultComponent;
 };

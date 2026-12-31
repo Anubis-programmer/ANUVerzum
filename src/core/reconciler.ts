@@ -1,5 +1,5 @@
 import { createDomElement, updateDomProperties, isSvgDom } from './domUtils';
-import { AnuElement, AnuNode, ElementType, Props, Ref, PORTAL_ELEMENT, normalizeChildren } from './elements';
+import { AnuElement, AnuNode, ElementType, Props, Ref, PORTAL_ELEMENT, toSlots } from './elements';
 import { isNotNullish } from '../misc/utils';
 
 const HOST_COMPONENT = 'host';
@@ -27,6 +27,7 @@ type Fiber = {
     type?: ElementType;
     tag: FiberTag;
     key?: string | null;
+    slot: string;
     ref?: Ref<any> | null;
     stateNode?: any;
     props: Props;
@@ -107,8 +108,8 @@ const buildComponentStack = (fiber: Fiber | null | undefined): string => {
     return `\n${lines.join('\n')}`;
 };
 
-const rollBackAbortedWork = (boundary: Fiber): void => {
-    const stack: Array<Fiber | undefined> = [boundary.child];
+const rollBackAbortedWork = (top: Fiber): void => {
+    const stack: Array<Fiber | undefined> = [top.child];
 
     while (stack.length > 0) {
         const fiber = stack.pop();
@@ -120,6 +121,10 @@ const rollBackAbortedWork = (boundary: Fiber): void => {
         stack.push(fiber.sibling, fiber.child);
 
         if (!fiber.alternate) {
+            if (fiber.tag === CLASS_COMPONENT && fiber.stateNode) {
+                fiber.stateNode.__fiber = null;
+            }
+
             continue;
         }
 
@@ -137,6 +142,10 @@ const handleRenderError = (failedFiber: Fiber | null | undefined, error: unknown
     const boundary = failedFiber ? findErrorBoundary(failedFiber.parent, boundariesHandlingError) : null;
 
     if (!boundary) {
+        if (failedFiber) {
+            rollBackAbortedWork(getRoot(failedFiber));
+        }
+
         boundariesHandlingError.clear();
         nextUnitOfWork = null;
         pendingCommit = null;
@@ -235,6 +244,7 @@ const resetNextUnitOfWork = (): void => {
 
     nextUnitOfWork = {
         tag: HOST_ROOT,
+        slot: '',
         stateNode: container,
         props: newProps || root.props,
         alternate: root
@@ -478,14 +488,13 @@ const getTag = (element: AnuElement): FiberTag => {
 };
 
 const reconcileChildrenArray = (wipFiber: Fiber, newChildElements: any): void => {
-    const elements = normalizeChildren(newChildElements);
-    const oldFiberMap = new Map<string | number, { fiber: Fiber; index: number }>();
+    const slots = toSlots(newChildElements);
+    const oldFiberMap = new Map<string, { fiber: Fiber; index: number }>();
     let oldFiber: Fiber | undefined = wipFiber.alternate ? wipFiber.alternate.child : undefined;
     let oldIndex = 0;
 
     while (oldFiber) {
-        const mapKey = oldFiber.key ?? oldIndex;
-        oldFiberMap.set(mapKey, { fiber: oldFiber, index: oldIndex });
+        oldFiberMap.set(oldFiber.slot, { fiber: oldFiber, index: oldIndex });
         oldFiber = oldFiber.sibling;
         oldIndex++;
     }
@@ -493,10 +502,9 @@ const reconcileChildrenArray = (wipFiber: Fiber, newChildElements: any): void =>
     let prevFiber: Fiber | undefined;
     let lastPlacedIndex = 0;
 
-    for (let i = 0; i < elements.length; i++) {
-        const element: AnuElement = elements[i];
-        const mapKey = element.key ?? i;
-        const matched = oldFiberMap.get(mapKey);
+    for (let i = 0; i < slots.length; i++) {
+        const { element, slot } = slots[i];
+        const matched = oldFiberMap.get(slot);
         const matchedOldFiber = matched?.fiber;
         const sameType = matchedOldFiber !== undefined && element.type === matchedOldFiber.type;
         let newFiber: Fiber;
@@ -506,6 +514,7 @@ const reconcileChildrenArray = (wipFiber: Fiber, newChildElements: any): void =>
                 type: matchedOldFiber.type,
                 tag: matchedOldFiber.tag,
                 key: matchedOldFiber.key,
+                slot,
                 ref: element.ref,
                 stateNode: matchedOldFiber.stateNode,
                 props: element.props,
@@ -521,19 +530,20 @@ const reconcileChildrenArray = (wipFiber: Fiber, newChildElements: any): void =>
                 lastPlacedIndex = matched.index;
             }
 
-            oldFiberMap.delete(mapKey);
+            oldFiberMap.delete(slot);
         } else {
             if (matchedOldFiber) {
                 matchedOldFiber.effectTag = DELETION;
                 wipFiber.effects = wipFiber.effects || [];
                 wipFiber.effects.push(matchedOldFiber);
-                oldFiberMap.delete(mapKey);
+                oldFiberMap.delete(slot);
             }
 
             newFiber = {
                 type: element.type,
                 tag: getTag(element),
                 key: element.key,
+                slot,
                 ref: element.ref,
                 props: element.props,
                 parent: wipFiber,
@@ -624,6 +634,7 @@ const cloneChildFibers = (parentFiber: Fiber): void => {
             type: oldChild.type,
             tag: oldChild.tag,
             key: oldChild.key,
+            slot: oldChild.slot,
             ref: oldChild.ref,
             stateNode: oldChild.stateNode,
             props: oldChild.props,

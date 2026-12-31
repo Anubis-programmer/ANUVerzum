@@ -1,8 +1,8 @@
 import { Component } from './Component';
-import { AnuChild, toChildArray } from '../elements';
+import { AnuNode } from '../elements';
 
 export class Fragment extends Component {
-    render(): AnuChild[] {
-        return toChildArray(this.props.children);
+    render(): AnuNode {
+        return this.props.children;
     }
 }

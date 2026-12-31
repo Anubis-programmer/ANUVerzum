@@ -70,14 +70,31 @@ const flattenChildren = (children: AnuNode, acc: AnuChild[] = []): AnuChild[] =>
 
 export const toChildArray = (children: AnuNode): AnuChild[] => flattenChildren(children);
 
-export const normalizeChildren = (children: AnuNode): AnuElement[] =>
-    flattenChildren(children).map((c: any) =>
-        typeof c === 'function'
-            ? createElement(c, { ...(c.props || {}) })
-            : c instanceof Object
-              ? (c as AnuElement)
-              : createTextElement(c as string | number)
-    );
+const toElement = (child: any): AnuElement =>
+    typeof child === 'function'
+        ? createElement(child, { ...(child.props || {}) })
+        : child instanceof Object
+          ? (child as AnuElement)
+          : createTextElement(child as string | number);
+
+export type ChildSlot = { element: AnuElement; slot: string };
+
+const collectSlots = (children: AnuNode[], scope: string, acc: ChildSlot[]): ChildSlot[] => {
+    children.forEach((child, index) => {
+        if (Array.isArray(child)) {
+            collectSlots(child, `${scope}${index}/`, acc);
+        } else if (isNotNullish(child) && typeof child !== 'boolean') {
+            const element = toElement(child);
+
+            acc.push({ element, slot: `${scope}${isNotNullish(element.key) ? `$${element.key}` : index}` });
+        }
+    });
+
+    return acc;
+};
+
+export const toSlots = (children: AnuNode): ChildSlot[] =>
+    collectSlots(Array.isArray(children) ? children : [children], '', []);
 
 export const cloneElement = (element: AnuElement, config?: Props | null, ...args: any[]): AnuElement => {
     const props: Props = Object.assign({}, element.props, config || {});
