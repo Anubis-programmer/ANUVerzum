@@ -31,6 +31,12 @@ npm install anu-verzum
 
 <h3 id="babel-setup">Babel setup</h3>
 
+Install Babel 7, which `anu-verzum/babel-preset` needs. Without the version, npm installs Babel 8, and the preset does not work with that:
+
+```bash
+npm install --save-dev @babel/core@7 @babel/preset-env@7
+```
+
 Create a `babel.config.json` in your project root:
 
 ```json
@@ -46,7 +52,25 @@ Create a `babel.config.json` in your project root:
 
 <h3 id="webpack-setup">Webpack setup</h3>
 
-All build tools ship with `anu-verzum` — no separate install needed. Create `webpack.config.js` in your project root:
+`anu-verzum/webpack.config` uses build tools that your project installs, so you choose their versions:
+
+```bash
+npm install --save-dev webpack webpack-cli webpack-dev-server babel-loader html-webpack-plugin
+```
+
+| Package | Tested major versions |
+|---------|-----------------------|
+| `webpack` | 5 |
+| `webpack-cli` | 5, 8 |
+| `webpack-dev-server` | 5, 6 |
+| `babel-loader` | 9, 10 |
+| `html-webpack-plugin` | 5 |
+
+The newest `webpack-cli` and `webpack-dev-server` need Node.js 22.18 or later. On an older version install `webpack-cli@5 webpack-dev-server@5 babel-loader@9`.
+
+> **Upgrading from 7.x:** these five packages were dependencies of `anu-verzum` before 8.0.0. Run the command above when you upgrade. Keep them in `devDependencies`, then `npm audit --omit=dev` does not report them. If you use your own bundler setup, you do not need them.
+
+Create `webpack.config.js` in your project root:
 
 ```js
 module.exports = require('anu-verzum/webpack.config')(__dirname);
