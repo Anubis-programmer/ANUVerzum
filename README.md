@@ -259,6 +259,7 @@ npm run test:coverage   # Run Jest and generate a coverage report
 - **The build tools are no longer installed with `anu-verzum`.** If you use `anu-verzum/webpack.config`, install them in your project, see <a href="#webpack-setup">Webpack setup</a>.
 - **`componentDidUpdate` is called only on components that have rendered**, as in React. Before, an update also called it on the skipped ancestors and descendants of the updated component. Code that used this call to notice the change of another component has to get that change through props, a context or the store.
 - **`Children.toArray` and `Children.map` set the `key` of every returned element** from the place of the child. Read the original key from the child in the `map` or `forEach` callback.
+- **`Children.map` returns a flat array.** If the callback returns an array, its items are added to the result one by one. Before, the result contained the array itself.
 
 <hr>
 

@@ -824,7 +824,7 @@ The <code>state</code> does not change until that render, so use the callback fo
     |--------|-------------|
     | `Anu.Children.toArray(children)` | The normalised children as a flat array; every element gets a `key` made from its place |
     | `Anu.Children.count(children)` | The number of normalised children |
-    | `Anu.Children.map(children, fn)` | Maps over the normalised children, returning an array; every returned element gets a `key` made from the place of the child |
+    | `Anu.Children.map(children, fn)` | Maps over the normalised children, returning a flat array: if `fn` returns an array, its items are added one by one, without the empty ones. Every returned element gets a `key` made from the place of the child |
     | `Anu.Children.forEach(children, fn)` | Iterates the normalised children |
     | `Anu.Children.only(children)` | Returns the single element child, or throws if there is not exactly one element |
     | `Anu.isValidElement(value)` | Type guard — `true` only for an `AnuElement` |

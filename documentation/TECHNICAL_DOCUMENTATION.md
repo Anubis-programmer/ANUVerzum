@@ -449,7 +449,8 @@ Three dependency-free helpers in `elements.ts` give consumers React-parity eleme
 - **`Children`** — wrappers over `toChildArray` so consumers get the same flatten-and-filter normalization the renderer uses: `toArray`, `count`, `map`, `forEach`, and `only` (which throws unless there is exactly one child and `isValidElement` accepts it).
     - `toArray` and `map` return copies of the elements with the child's `slot` as the `key` (`0`, `$a`, `1/$a`). The returned array has no empty places, so without the key an element would move when a conditional sibling before it appears, and it would be remounted. The original elements are not changed, and the `map` callback receives the original child.
     - When the `map` callback gives its result a key that differs from the child's key, that key comes first: `own/0`.
-    - Texts and numbers cannot have a key, so they keep their position in the result. A nested array returned by the `map` callback is not keyed either; only elements are.
+    - Texts and numbers cannot have a key, so they keep their position in the result.
+    - When the `map` callback returns an array, `map` flattens it into its result, as React does. The key of each element is the slot of the child, `/`, and the slot inside the returned array: `1/0`, `$a/$k`. Empty items of the array are dropped, but they keep their place. An empty value returned directly by the callback stays in the result.
     - Code that selects **one** child to render must use `toChildArray` or `forEach` instead: with a key made from the place, selecting another child remounts it (see `HistorySwitch`).
     - Regression tests: `childrenKeys.test.ts`.
 

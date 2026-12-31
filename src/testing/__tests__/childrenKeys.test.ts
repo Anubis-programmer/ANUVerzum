@@ -60,6 +60,36 @@ describe('a component that renders processed children keeps them', () => {
                     Children.map(children, (child) => h('li', {}, child))
                 )
         ],
+        [
+            'map returning an array',
+            ({ children }) =>
+                h(
+                    'div',
+                    {},
+                    Children.map(children, (child) => [h('hr', {}), child])
+                )
+        ],
+        [
+            'map returning an array with keys',
+            ({ children }) =>
+                h(
+                    'div',
+                    {},
+                    Children.map(children, (child) => [
+                        h('hr', { key: 'line' }),
+                        isValidElement(child) ? cloneElement(child, { key: 'child' }) : child
+                    ])
+                )
+        ],
+        [
+            'map returning an array with a conditional item',
+            ({ children }) =>
+                h(
+                    'div',
+                    {},
+                    Children.map(children, (child, index) => [index > 0 && h('hr', {}), [child]])
+                )
+        ],
         ['toArray of toArray', ({ children }) => h('div', {}, Children.toArray(Children.toArray(children)))]
     ];
 
@@ -106,6 +136,25 @@ describe('keys of the returned elements', () => {
         const result = Children.map([h('i', {}), h('b', { key: 'a' })], () => h('p', { key: 'own' }));
 
         expect(keysOf(result)).toEqual(['own/0', 'own/$a']);
+    });
+
+    test('map flattens a returned array and gives its elements the place of the child and their own', () => {
+        const result = Children.map([false, h('i', {}), h('b', { key: 'a' })], (child) => [
+            null,
+            h('hr', {}),
+            'text',
+            [child, h('u', { key: 'k' })]
+        ]);
+
+        expect(keysOf(result)).toEqual(['1/1', 'text', '1/3/0', '1/3/$k', '$a/1', 'text', '$a/3/$a', '$a/3/$k']);
+    });
+
+    test('the type of a flattened result is the type of the items', () => {
+        const labels: string[] = Children.map(['a', 'b'], (child) => [`${child}1`, `${child}2`]);
+        const lengths: number[] = Children.map(['a', 'b'], (child) => `${child}`.length);
+
+        expect(labels).toEqual(['a1', 'a2', 'b1', 'b2']);
+        expect(lengths).toEqual([1, 1]);
     });
 
     test('map passes the original child to the callback and returns other values unchanged', () => {
