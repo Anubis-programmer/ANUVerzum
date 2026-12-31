@@ -108,8 +108,8 @@ const buildComponentStack = (fiber: Fiber | null | undefined): string => {
     return `\n${lines.join('\n')}`;
 };
 
-const rollBackAbortedWork = (boundary: Fiber): void => {
-    const stack: Array<Fiber | undefined> = [boundary.child];
+const rollBackAbortedWork = (top: Fiber): void => {
+    const stack: Array<Fiber | undefined> = [top.child];
 
     while (stack.length > 0) {
         const fiber = stack.pop();
@@ -121,6 +121,10 @@ const rollBackAbortedWork = (boundary: Fiber): void => {
         stack.push(fiber.sibling, fiber.child);
 
         if (!fiber.alternate) {
+            if (fiber.tag === CLASS_COMPONENT && fiber.stateNode) {
+                fiber.stateNode.__fiber = null;
+            }
+
             continue;
         }
 
@@ -138,6 +142,10 @@ const handleRenderError = (failedFiber: Fiber | null | undefined, error: unknown
     const boundary = failedFiber ? findErrorBoundary(failedFiber.parent, boundariesHandlingError) : null;
 
     if (!boundary) {
+        if (failedFiber) {
+            rollBackAbortedWork(getRoot(failedFiber));
+        }
+
         boundariesHandlingError.clear();
         nextUnitOfWork = null;
         pendingCommit = null;

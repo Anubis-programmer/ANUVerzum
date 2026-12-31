@@ -694,7 +694,7 @@ The <code>state</code> does not change until that render, so use the callback fo
     - <code>static getDerivedStateFromError(error)</code> — returns a state patch used to render the fallback. This is where you set the state that switches <code>render()</code> to the fallback branch.
     - <code>componentDidCatch(error, info)</code> — for side effects such as logging. <code>info</code> is an <code>ErrorInfo</code> object (<code>{ componentStack }</code>).
 - A boundary **only** catches errors from its descendants, never its own render. The **nearest** boundary above the throwing component handles the error, so you can isolate failures per region (e.g. keep your `Header`/`Footer` mounted while only the main region shows an error state).
-- If a boundary's own fallback throws, the error propagates to the next boundary further up. A render error with no boundary anywhere above it propagates out (the tree is torn down), so place at least one boundary near the top of your app.
+- If a boundary's own fallback throws, the error propagates to the next boundary further up. A render error with no boundary anywhere above it propagates out as an uncaught error. The screen and the state stay as they were before the failed update, and every later update of the same root throws again until the cause is corrected. So place at least one boundary near the top of your app.
 
     ```tsx
     import Anu, { Component, ErrorInfo } from 'anu-verzum';
