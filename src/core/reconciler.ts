@@ -51,6 +51,7 @@ const updateQueue: QueuedUpdate[] = [];
 
 let nextUnitOfWork: Fiber | null | undefined = null;
 let pendingCommit: Fiber | null = null;
+let isWorking = false;
 
 const boundariesHandlingError = new Set<any>();
 
@@ -253,20 +254,27 @@ const resetNextUnitOfWork = (): void => {
 };
 
 const workLoop = (): void => {
-    if (!nextUnitOfWork) {
-        resetNextUnitOfWork();
-    }
+    const wasWorking = isWorking;
+    isWorking = true;
 
-    while (nextUnitOfWork) {
-        try {
-            nextUnitOfWork = performUnitOfWork(nextUnitOfWork);
-        } catch (error) {
-            nextUnitOfWork = handleRenderError(nextUnitOfWork, error);
+    try {
+        if (!nextUnitOfWork) {
+            resetNextUnitOfWork();
         }
-    }
 
-    if (pendingCommit) {
-        commitAllWork(pendingCommit);
+        while (nextUnitOfWork) {
+            try {
+                nextUnitOfWork = performUnitOfWork(nextUnitOfWork);
+            } catch (error) {
+                nextUnitOfWork = handleRenderError(nextUnitOfWork, error);
+            }
+        }
+
+        if (pendingCommit) {
+            commitAllWork(pendingCommit);
+        }
+    } finally {
+        isWorking = wasWorking;
     }
 };
 
@@ -317,6 +325,42 @@ const createMacroTaskScheduler = (): (() => void) => {
 const defaultScheduleWork = createMacroTaskScheduler();
 
 let scheduleWork: () => void = defaultScheduleWork;
+
+const USER_EVENTS = [
+    'pointerdown',
+    'pointerup',
+    'mousedown',
+    'mouseup',
+    'touchstart',
+    'touchend',
+    'click',
+    'dblclick',
+    'keydown',
+    'keyup',
+    'beforeinput',
+    'submit',
+    'paste',
+    'cut',
+    'compositionstart'
+];
+
+const MAX_PASSES_BEFORE_EVENT = 50;
+
+const finishWorkBeforeEvent = (event: Event): void => {
+    if (!event.isTrusted || isWorking) {
+        return;
+    }
+
+    for (let pass = 0; pass < MAX_PASSES_BEFORE_EVENT && updateQueue.length > 0; pass++) {
+        performWork();
+    }
+};
+
+if (typeof window !== 'undefined') {
+    USER_EVENTS.forEach((type) =>
+        window.addEventListener(type, finishWorkBeforeEvent, { capture: true, passive: true })
+    );
+}
 
 const performUnitOfWork = (wipFiber: Fiber): Fiber | undefined => {
     beginWork(wipFiber);

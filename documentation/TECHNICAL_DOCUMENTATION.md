@@ -340,6 +340,18 @@ Two details carry weight:
 
 `MessageChannel` is available in every real browser (more universally than `requestIdleCallback` ever was) and in jsdom, so no polyfill is required; the `setTimeout(0)` branch is only a fallback for exotic environments without it. Because the reconciler no longer depends on `requestIdleCallback`, the old `requestIdleCallback`/`cancelIdleCallback` polyfill was removed from `src/index.ts`.
 
+<h4 id="work-before-user-events">Finishing the work before a user event</h4>
+
+The browser may deliver the next click or key before the `MessageChannel` message, and its handler would then work with the old screen: a button that disables itself could be clicked twice. So the reconciler has one capturing listener on `window` per user event type (`USER_EVENTS`), which finishes the waiting updates before the event reaches a handler:
+
+- **Only user events.** A listener call does nothing unless the event is trusted, so `element.click()` and `dispatchEvent` keep the batching.
+- **Never inside a render or a commit.** `workLoop` sets `isWorking` while it runs, because a lifecycle can fire a trusted event (for example `form.requestSubmit()`).
+- **`input`, `change` and `compositionend` are deliberately missing.** The browser has already changed the field when it sends them. A render at that point writes the waiting, older value back, and the handler reads that one: measured in WebKit, a fast slider drag lost its final value. The events before the change (`beforeinput`, `keydown`, `pointerdown`) are in the list.
+- **Not a microtask.** Every element has its own listener, so a microtask would run between the handler of the child and that of the parent, and one click would cause two renders.
+- **At most `MAX_PASSES_BEFORE_EVENT` passes.** One pass handles one container and lifecycles can add updates. The limit keeps a component that updates itself endlessly from blocking the page; the rest stays on the scheduler.
+
+The listeners are added when the module is loaded, and only if there is a `window`. Events in another document (an `<iframe>`) are not covered. Regression tests: `userEventFlush.test.ts`, `importWithoutWindow.test.ts`.
+
 <br>
 <hr>
 
@@ -1890,7 +1902,7 @@ Several modules maintain module-level state that must be reset between tests. Ra
 
 | Module | `__testing` methods | State reset |
 |--------|---------------------|-------------|
-| `src/core/reconciler.ts` | `flushSync()`, `installSyncScheduler()`, `uninstallSyncScheduler()`, `resetGlobals()` | `updateQueue`, `componentLifecyclesQueue`, `nextUnitOfWork`, `pendingCommit`, `scheduleWork` |
+| `src/core/reconciler.ts` | `flushSync()`, `installSyncScheduler()`, `uninstallSyncScheduler()`, `resetGlobals()` | `updateQueue`, `componentLifecyclesQueue`, `nextUnitOfWork`, `pendingCommit`, `isWorking`, `scheduleWork` |
 | `src/core/components/History.ts` | `reset()` | `instances: Component[]` registry, `routeMatches` map, `config` (mode/basename back to defaults) |
 | `src/core/components/Intl.ts` | `reset()` | `__messagesContext` module variable |
 | `src/core/components/AnulyticsProvider.ts` | `reset()` | `AnulyticsState.stop()` |
