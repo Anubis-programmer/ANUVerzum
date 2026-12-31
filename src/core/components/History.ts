@@ -1,4 +1,4 @@
-import { createElement, cloneElement, Children, isValidElement } from '../elements';
+import { createElement, cloneElement, isValidElement, toChildArray } from '../elements';
 import { Component } from './Component';
 import { trackRouteChange } from './AnulyticsProvider';
 import { AnuElement, Props, ComponentConstructor, FunctionComponent } from '../elements';
@@ -391,7 +391,7 @@ class HistorySwitch extends Component<Props> {
     render(): AnuElement | null {
         const pathname = getCurrentPath();
 
-        for (const child of Children.toArray(this.props.children)) {
+        for (const child of toChildArray(this.props.children)) {
             if (!isValidElement(child)) {
                 continue;
             }

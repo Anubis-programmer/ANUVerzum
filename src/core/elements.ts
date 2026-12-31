@@ -116,8 +116,17 @@ export const cloneElement = (element: AnuElement, config?: Props | null, ...args
 export const isValidElement = (value: unknown): value is AnuElement =>
     typeof value === 'object' && value !== null && 'type' in value && 'props' in value;
 
+const collectChildren = (children: AnuNode): { child: AnuChild; slot: string }[] => {
+    const slots = toSlots(children);
+
+    return toChildArray(children).map((child, index) => ({ child, slot: slots[index].slot }));
+};
+
+const withKey = <T>(value: T, key: string): T => (isValidElement(value) ? { ...value, key } : value);
+
 export const Children = {
-    toArray: (children: AnuNode): AnuChild[] => toChildArray(children),
+    toArray: (children: AnuNode): AnuChild[] =>
+        collectChildren(children).map(({ child, slot }) => withKey(child, slot)),
     count: (children: AnuNode): number => toChildArray(children).length,
     only: (children: AnuNode): AnuElement => {
         const childArray = toChildArray(children);
@@ -129,7 +138,28 @@ export const Children = {
 
         return onlyChild;
     },
-    map: <T>(children: AnuNode, fn: (child: AnuChild, index: number) => T): T[] => toChildArray(children).map(fn),
+    map: <T>(children: AnuNode, fn: (child: AnuChild, index: number) => T | readonly T[]): T[] => {
+        const results: T[] = [];
+
+        collectChildren(children).forEach(({ child, slot }, index) => {
+            const result = fn(child, index);
+
+            if (Array.isArray(result)) {
+                collectChildren(result).forEach(({ child: item, slot: place }) => {
+                    results.push(withKey(item as T, `${slot}/${place}`));
+                });
+
+                return;
+            }
+
+            const childKey = isValidElement(child) ? child.key : null;
+            const resultKey = isValidElement(result) ? result.key : null;
+            const ownKey = isNotNullish(resultKey) && resultKey !== childKey ? `${resultKey}/` : '';
+            results.push(withKey(result as T, `${ownKey}${slot}`));
+        });
+
+        return results;
+    },
     forEach: (children: AnuNode, fn: (child: AnuChild, index: number) => void): void => {
         toChildArray(children).forEach(fn);
     }

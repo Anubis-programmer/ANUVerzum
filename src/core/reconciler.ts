@@ -18,8 +18,9 @@ type FiberTag =
 const PLACEMENT = 1;
 const DELETION = 2;
 const UPDATE = 3;
+const MOVE = 4;
 
-type EffectTag = typeof PLACEMENT | typeof DELETION | typeof UPDATE;
+type EffectTag = typeof PLACEMENT | typeof DELETION | typeof UPDATE | typeof MOVE;
 
 type StateUpdate = Record<string, any> | ((prevState: any, prevProps: any) => any);
 
@@ -50,6 +51,7 @@ const updateQueue: QueuedUpdate[] = [];
 
 let nextUnitOfWork: Fiber | null | undefined = null;
 let pendingCommit: Fiber | null = null;
+let isWorking = false;
 
 const boundariesHandlingError = new Set<any>();
 
@@ -252,20 +254,27 @@ const resetNextUnitOfWork = (): void => {
 };
 
 const workLoop = (): void => {
-    if (!nextUnitOfWork) {
-        resetNextUnitOfWork();
-    }
+    const wasWorking = isWorking;
+    isWorking = true;
 
-    while (nextUnitOfWork) {
-        try {
-            nextUnitOfWork = performUnitOfWork(nextUnitOfWork);
-        } catch (error) {
-            nextUnitOfWork = handleRenderError(nextUnitOfWork, error);
+    try {
+        if (!nextUnitOfWork) {
+            resetNextUnitOfWork();
         }
-    }
 
-    if (pendingCommit) {
-        commitAllWork(pendingCommit);
+        while (nextUnitOfWork) {
+            try {
+                nextUnitOfWork = performUnitOfWork(nextUnitOfWork);
+            } catch (error) {
+                nextUnitOfWork = handleRenderError(nextUnitOfWork, error);
+            }
+        }
+
+        if (pendingCommit) {
+            commitAllWork(pendingCommit);
+        }
+    } finally {
+        isWorking = wasWorking;
     }
 };
 
@@ -316,6 +325,42 @@ const createMacroTaskScheduler = (): (() => void) => {
 const defaultScheduleWork = createMacroTaskScheduler();
 
 let scheduleWork: () => void = defaultScheduleWork;
+
+const USER_EVENTS = [
+    'pointerdown',
+    'pointerup',
+    'mousedown',
+    'mouseup',
+    'touchstart',
+    'touchend',
+    'click',
+    'dblclick',
+    'keydown',
+    'keyup',
+    'beforeinput',
+    'submit',
+    'paste',
+    'cut',
+    'compositionstart'
+];
+
+const MAX_PASSES_BEFORE_EVENT = 50;
+
+const finishWorkBeforeEvent = (event: Event): void => {
+    if (!event.isTrusted || isWorking) {
+        return;
+    }
+
+    for (let pass = 0; pass < MAX_PASSES_BEFORE_EVENT && updateQueue.length > 0; pass++) {
+        performWork();
+    }
+};
+
+if (typeof window !== 'undefined') {
+    USER_EVENTS.forEach((type) =>
+        window.addEventListener(type, finishWorkBeforeEvent, { capture: true, passive: true })
+    );
+}
 
 const performUnitOfWork = (wipFiber: Fiber): Fiber | undefined => {
     beginWork(wipFiber);
@@ -427,6 +472,7 @@ const updateClassComponent = (wipFiber: Fiber): void => {
         }
     } else if (wipFiber.props === instance.props && !wipFiber.stateUpdates) {
         wipFiber.prevState = wipFiber.prevState || { ...instance.state };
+        wipFiber.effectTag = wipFiber.moved ? MOVE : null;
         cloneChildFibers(wipFiber);
 
         return;
@@ -447,14 +493,14 @@ const updateClassComponent = (wipFiber: Fiber): void => {
         instance.props = nextProps;
         instance.state = nextState;
         wipFiber.stateUpdates = undefined;
-        wipFiber.effectTag = null;
+        wipFiber.effectTag = wipFiber.moved ? MOVE : null;
         wipFiber.stateNode.__fiber = wipFiber;
         cloneChildFibers(wipFiber);
 
         return;
     }
 
-    if (!isInitialMount && !isNotNullish(wipFiber.effectTag)) {
+    if (!isInitialMount && wipFiber.effectTag !== PLACEMENT) {
         wipFiber.effectTag = UPDATE;
     }
 
@@ -764,6 +810,8 @@ const commitWork = (effect: Fiber): void => {
                 }
             }
         }
+    } else if (effect.effectTag === MOVE) {
+        insertFiberDom(effect, domParent, getNextHostNode(effect, domParent));
     } else if (effect.effectTag === DELETION) {
         commitDeletion(effect, domParent);
     }

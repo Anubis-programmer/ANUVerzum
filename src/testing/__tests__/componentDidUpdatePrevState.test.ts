@@ -1,10 +1,9 @@
 import Anu, { Component } from '../../index';
 import { render, fireEvent } from '../index';
 
-let capturedPrevProps: any;
-let capturedPrevState: any;
+let calls: Array<{ prevProps: any; prevState: any }>;
 
-class Bumper extends Component<{}, { n: number }> {
+class Bumper extends Component<object, { n: number }> {
     state = { n: 0 };
 
     render(): any {
@@ -16,40 +15,44 @@ class Parent extends Component<{ label: string }, { open: boolean }> {
     state = { open: true };
 
     componentDidUpdate(prevProps: { label: string }, prevState: { open: boolean }): void {
-        capturedPrevProps = prevProps;
-        capturedPrevState = prevState;
-        void prevState.open;
-        void prevProps.label;
+        calls.push({ prevProps, prevState });
     }
 
     render(): any {
-        return Anu.createElement('div', null, Anu.createElement(Bumper, null));
+        return Anu.createElement(
+            'div',
+            null,
+            Anu.createElement('button', { onClick: () => this.setState({ open: false }) }, 'close'),
+            Anu.createElement(Bumper, null)
+        );
     }
 }
 
-describe('componentDidUpdate receives defined prevProps/prevState on descendant-triggered re-renders', () => {
+describe('componentDidUpdate receives defined prevProps/prevState', () => {
     beforeEach(() => {
-        capturedPrevProps = undefined;
-        capturedPrevState = undefined;
+        calls = [];
     });
 
-    test('does not throw when a descendant setState re-renders a bailed-out ancestor', () => {
+    test('an ancestor skipped during the setState of a descendant gets no call', () => {
         const { getByText } = render(Anu.createElement(Parent, { label: 'x' }));
 
         expect(() => fireEvent.click(getByText('bump'))).not.toThrow();
+        expect(calls).toEqual([]);
     });
 
-    test('prevState is the defined (unchanged) state of the bailed-out ancestor', () => {
+    test('after its own setState, prevState is the state before it and prevProps are the unchanged props', () => {
         const { getByText } = render(Anu.createElement(Parent, { label: 'x' }));
         fireEvent.click(getByText('bump'));
+        fireEvent.click(getByText('close'));
 
-        expect(capturedPrevState).toEqual({ open: true });
+        expect(calls).toEqual([{ prevProps: { label: 'x' }, prevState: { open: true } }]);
     });
 
-    test('prevProps is the defined (unchanged) props of the bailed-out ancestor', () => {
-        const { getByText } = render(Anu.createElement(Parent, { label: 'x' }));
+    test('after new props, prevProps are the props before them and prevState is the unchanged state', () => {
+        const { getByText, rerender } = render(Anu.createElement(Parent, { label: 'x' }));
         fireEvent.click(getByText('bump'));
+        rerender(Anu.createElement(Parent, { label: 'y' }));
 
-        expect(capturedPrevProps).toMatchObject({ label: 'x' });
+        expect(calls).toEqual([{ prevProps: { label: 'x' }, prevState: { open: true } }]);
     });
 });

@@ -1,7 +1,8 @@
 'use strict';
 
 const path = require('path');
-const HtmlWebpackPlugin = require('html-webpack-plugin');
+
+const requireFromProject = (projectRoot, name) => require(require.resolve(name, { paths: [projectRoot] }));
 
 module.exports = (projectRoot, options = {}) => ({
     mode: 'development',
@@ -25,7 +26,7 @@ module.exports = (projectRoot, options = {}) => ({
         extensions: ['.js', '.jsx', '.ts', '.tsx']
     },
     plugins: [
-        new HtmlWebpackPlugin({
+        new (requireFromProject(projectRoot, 'html-webpack-plugin'))({
             template: options.template ?? path.join(projectRoot, 'index.html')
         }),
         ...(options.plugins ?? [])

@@ -265,6 +265,12 @@ npm install anu-verzum
 
 <h3 id="babel-setup">Babel setup</h3>
 
+Install Babel 7, which `anu-verzum/babel-preset` needs. Without the version, npm installs Babel 8, and the preset does not work with that:
+
+```bash
+npm install --save-dev @babel/core@7 @babel/preset-env@7
+```
+
 Create a `babel.config.json` in your project root:
 
 ```json
@@ -285,7 +291,25 @@ Because the preset handles TypeScript stripping itself, **do not** add `@babel/p
 
 <h3 id="webpack-setup">Webpack setup</h3>
 
-All build tools ship with `anu-verzum` — no separate install needed. Create `webpack.config.js` in your project root:
+`anu-verzum/webpack.config` uses build tools that your project installs, so you choose their versions:
+
+```bash
+npm install --save-dev webpack webpack-cli webpack-dev-server babel-loader html-webpack-plugin
+```
+
+| Package | Tested major versions |
+|---------|-----------------------|
+| `webpack` | 5 |
+| `webpack-cli` | 5, 8 |
+| `webpack-dev-server` | 5, 6 |
+| `babel-loader` | 9, 10 |
+| `html-webpack-plugin` | 5 |
+
+The newest `webpack-cli` and `webpack-dev-server` need Node.js 22.18 or later. On an older version install `webpack-cli@5 webpack-dev-server@5 babel-loader@9`.
+
+> **Upgrading from 7.x:** these five packages were dependencies of `anu-verzum` before 8.0.0. Run the command above when you upgrade. Keep them in `devDependencies`, then `npm audit --omit=dev` does not report them. If you use your own bundler setup, you do not need them.
+
+Create `webpack.config.js` in your project root:
 
 ```js
 module.exports = require('anu-verzum/webpack.config')(__dirname);
@@ -625,6 +649,9 @@ It takes <strong>ONE</strong> argument which can either be:
 
 - <code>setState()</code> calls made together (e.g. in the same event handler) are applied in call order and cause <strong>one</strong> render and <strong>one</strong> <code>componentDidUpdate()</code>, which receives the state from before the first call. This also holds for calls on several components of the same root.
 The <code>state</code> does not change until that render, so use the callback form if the new value depends on the previous one: each callback receives the result of the calls before it.
+- The screen is not updated inside <code>setState()</code>, but shortly after the running code has finished, and at the latest before the next click, tap, key press, submit or paste of the user reaches a handler. So a button that disables itself in its <code>onClick</code> cannot be clicked twice. Events that your code fires itself (<code>element.click()</code>, <code>dispatchEvent()</code>) do not update the screen first. The server still has to protect itself against repeated requests.
+- The <code>input</code> and <code>change</code> events do not wait for the update, because the field already contains the new value. Read it from <code>event.target</code>, and use the callback form of <code>setState()</code> if you need the previous state.
+- <code>componentDidUpdate()</code> is called only after the component itself has rendered. An update of a parent or a child does not cause the call if the component was skipped, because its own props and state did not change.
 - <strong>NEVER</strong> use <code>setState()</code> in <code>constructor()</code> or <code>componentWillUnmount()</code>!
 - The <code>setState()</code> can be called in <code>componentDidMount()</code> and <code>componentDidUpdate()</code>, but only in condition - as you would do in React
 
@@ -659,7 +686,7 @@ The <code>state</code> does not change until that render, so use the callback fo
         }
         componentDidUpdate(prevProps: MyProps, prevState: MyState): void {
             /**
-             *  - Will be called after mounting - if component is updated within this loop
+             *  - Will be called after mounting - if component has rendered again within this loop
              *  - Call "setState()" -- Only in condition!
              */
         }
@@ -795,12 +822,15 @@ The <code>state</code> does not change until that render, so use the callback fo
 
     | Helper | Description |
     |--------|-------------|
-    | `Anu.Children.toArray(children)` | The normalised children as a flat array |
+    | `Anu.Children.toArray(children)` | The normalised children as a flat array; every element gets a `key` made from its place |
     | `Anu.Children.count(children)` | The number of normalised children |
-    | `Anu.Children.map(children, fn)` | Maps over the normalised children, returning an array |
+    | `Anu.Children.map(children, fn)` | Maps over the normalised children, returning a flat array: if `fn` returns an array, its items are added one by one, without the empty ones. Every returned element gets a `key` made from the place of the child |
     | `Anu.Children.forEach(children, fn)` | Iterates the normalised children |
     | `Anu.Children.only(children)` | Returns the single element child, or throws if there is not exactly one element |
     | `Anu.isValidElement(value)` | Type guard — `true` only for an `AnuElement` |
+
+    - Because of these keys, the elements keep their DOM elements, state, focus and typed text when a conditional child before them appears or disappears.
+    - The <code>key</code> of a returned element is therefore not the original one. If you need the original key, read it from the child in the <code>map</code> or <code>forEach</code> callback.
 
     ```typescript
     interface FieldProps extends Props {
@@ -1521,7 +1551,7 @@ when you want to imperatively modify a child outside of the typical dataflow.
 
 - By default, when a component re-renders, its descendant components re-render too, because each render allocates fresh props objects for its children. For large lists, grids or trees this redundant work adds up. Three opt-in tools let a component skip a re-render when its inputs are unchanged. They are purely additive — nothing changes for components that do not opt in.
 
-- <strong><code>shouldComponentUpdate(nextProps, nextState)</code></strong> — define it on a class component to veto an update. Returning <code>false</code> commits the new props and state but skips the component's <code>render()</code> and preserves its existing subtree. <code>componentDidUpdate</code> does not fire on a vetoed update. It is never consulted on the initial mount.
+- <strong><code>shouldComponentUpdate(nextProps, nextState)</code></strong> — define it on a class component to veto an update. Returning <code>false</code> commits the new props and state but skips the component's <code>render()</code> and preserves its existing subtree. <code>componentDidUpdate</code> does not fire on a vetoed update. An item of a keyed list still moves to its new place when the list is reordered. It is never consulted on the initial mount.
 
     ```typescript
     class Row extends Anu.Component<{ value: string }> {
