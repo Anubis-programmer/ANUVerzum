@@ -428,6 +428,7 @@ const updateClassComponent = (wipFiber: Fiber): void => {
         }
     } else if (wipFiber.props === instance.props && !wipFiber.stateUpdates) {
         wipFiber.prevState = wipFiber.prevState || { ...instance.state };
+        wipFiber.effectTag = wipFiber.moved ? MOVE : null;
         cloneChildFibers(wipFiber);
 
         return;
@@ -455,7 +456,7 @@ const updateClassComponent = (wipFiber: Fiber): void => {
         return;
     }
 
-    if (!isInitialMount && !isNotNullish(wipFiber.effectTag)) {
+    if (!isInitialMount && wipFiber.effectTag !== PLACEMENT) {
         wipFiber.effectTag = UPDATE;
     }
 

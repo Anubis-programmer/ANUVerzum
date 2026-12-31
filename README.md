@@ -254,6 +254,14 @@ npm run test:coverage   # Run Jest and generate a coverage report
 <br>
 <hr>
 
+<h2 id="upgrading-to-8">Upgrading to 8.0.0</h2>
+
+- **The build tools are no longer installed with `anu-verzum`.** If you use `anu-verzum/webpack.config`, install them in your project, see <a href="#webpack-setup">Webpack setup</a>.
+- **`componentDidUpdate` is called only on components that have rendered**, as in React. Before, an update also called it on the skipped ancestors and descendants of the updated component. Code that used this call to notice the change of another component has to get that change through props, a context or the store.
+- **`Children.toArray` and `Children.map` set the `key` of every returned element** from the place of the child. Read the original key from the child in the `map` or `forEach` callback.
+
+<hr>
+
 <h2 id="analytics-privacy">Analytics and privacy</h2>
 
 Tracking is off until `enabled` is `true`, so the application can wait for the visitor's consent and respect a later withdrawal. While it is off, nothing is sent or stored. `events` limits the event types; without it, all of them are sent.
