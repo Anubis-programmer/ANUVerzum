@@ -1548,7 +1548,7 @@ when you want to imperatively modify a child outside of the typical dataflow.
 
 - By default, when a component re-renders, its descendant components re-render too, because each render allocates fresh props objects for its children. For large lists, grids or trees this redundant work adds up. Three opt-in tools let a component skip a re-render when its inputs are unchanged. They are purely additive — nothing changes for components that do not opt in.
 
-- <strong><code>shouldComponentUpdate(nextProps, nextState)</code></strong> — define it on a class component to veto an update. Returning <code>false</code> commits the new props and state but skips the component's <code>render()</code> and preserves its existing subtree. <code>componentDidUpdate</code> does not fire on a vetoed update. It is never consulted on the initial mount.
+- <strong><code>shouldComponentUpdate(nextProps, nextState)</code></strong> — define it on a class component to veto an update. Returning <code>false</code> commits the new props and state but skips the component's <code>render()</code> and preserves its existing subtree. <code>componentDidUpdate</code> does not fire on a vetoed update. An item of a keyed list still moves to its new place when the list is reordered. It is never consulted on the initial mount.
 
     ```typescript
     class Row extends Anu.Component<{ value: string }> {

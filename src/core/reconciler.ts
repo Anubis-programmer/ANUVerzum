@@ -18,8 +18,9 @@ type FiberTag =
 const PLACEMENT = 1;
 const DELETION = 2;
 const UPDATE = 3;
+const MOVE = 4;
 
-type EffectTag = typeof PLACEMENT | typeof DELETION | typeof UPDATE;
+type EffectTag = typeof PLACEMENT | typeof DELETION | typeof UPDATE | typeof MOVE;
 
 type StateUpdate = Record<string, any> | ((prevState: any, prevProps: any) => any);
 
@@ -447,7 +448,7 @@ const updateClassComponent = (wipFiber: Fiber): void => {
         instance.props = nextProps;
         instance.state = nextState;
         wipFiber.stateUpdates = undefined;
-        wipFiber.effectTag = null;
+        wipFiber.effectTag = wipFiber.moved ? MOVE : null;
         wipFiber.stateNode.__fiber = wipFiber;
         cloneChildFibers(wipFiber);
 
@@ -764,6 +765,8 @@ const commitWork = (effect: Fiber): void => {
                 }
             }
         }
+    } else if (effect.effectTag === MOVE) {
+        insertFiberDom(effect, domParent, getNextHostNode(effect, domParent));
     } else if (effect.effectTag === DELETION) {
         commitDeletion(effect, domParent);
     }
