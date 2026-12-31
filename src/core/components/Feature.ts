@@ -1,4 +1,4 @@
-import { createElement, AnuElement, AnuChild, Props, toChildArray } from '../elements';
+import { createElement, AnuElement, AnuNode, Props } from '../elements';
 import { Component } from './Component';
 import { createContext } from './Context';
 import { Fragment } from './Fragment';
@@ -18,11 +18,9 @@ export interface FeatureToggleProps extends Props {
     defaultComponent?: AnuElement | AnuElement[] | null;
 }
 
-const resolveDefault = (
-    defaultComponent: AnuElement | AnuElement[] | null
-): AnuElement | AnuChild[] | null => {
+const resolveDefault = (defaultComponent: AnuElement | AnuElement[] | null): AnuNode => {
     if (defaultComponent && !Array.isArray(defaultComponent) && (defaultComponent as AnuElement).type === Fragment) {
-        return toChildArray((defaultComponent as AnuElement).props.children);
+        return (defaultComponent as AnuElement).props.children;
     }
 
     return defaultComponent;

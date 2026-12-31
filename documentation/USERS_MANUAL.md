@@ -897,7 +897,7 @@ The <code>state</code> does not change until that render, so use the callback fo
 <h3 id="list-keys">Keys for dynamic lists</h3>
 
 - Add a <code>key</code> prop to each element in a dynamically rendered list. Keys allow the reconciler to match elements across renders by identity rather than position, so items that move, are inserted, or are removed do not cause unrelated siblings to lose their state or be recreated unnecessarily.
-- A key must be unique among siblings. Use a stable, unique identifier from your data (such as a database ID). Only fall back to the array index when the list never reorders and items are never inserted in the middle.
+- A key must be unique within its own array. Two lists under the same parent may use the same keys. Use a stable, unique identifier from your data (such as a database ID). Only fall back to the array index when the list never reorders and items are never inserted in the middle.
 
     ```typescript
     interface Item {
@@ -928,6 +928,8 @@ The <code>state</code> does not change until that render, so use the callback fo
         </ul>
     );
     ```
+
+- Elements outside of a list need no key. A conditional element such as <code>{error && &lt;p&gt;...&lt;/p&gt;}</code> or a list that grows does not affect the elements after it: they keep their DOM elements, state, focus and typed text.
 
 <h3 id="refs">The refs</h3>
 

@@ -1,5 +1,5 @@
 import { Component } from './Component';
-import { AnuChild, Props, toChildArray } from '../elements';
+import { AnuNode, Props } from '../elements';
 import ServerAPI from '../../server-api/server-api';
 
 const EventTypes = {
@@ -339,8 +339,8 @@ class AnulyticsProvider extends Component<AnulyticsProviderProps> {
         }
     }
 
-    render(): AnuChild[] {
-        return toChildArray(this.props.children);
+    render(): AnuNode {
+        return this.props.children;
     }
 }
 
